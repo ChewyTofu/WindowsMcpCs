@@ -95,12 +95,12 @@ client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<호스트>/m
 - 제한 시간은 요청마다 기본 300초이며 `--timeout-seconds <초>`로 바꿉니다.
 
 ```cmd
-WindowsMcpClient --endpoint https://<호스트>/mcp call-tool --name <도구> --arguments-file <인자.json>
-WindowsMcpClient --endpoint https://<호스트>/mcp batch --calls-file <호출.json>
-WindowsMcpClient --endpoint https://<호스트>/mcp upload --local-path <파일> --remote-path <경로> [--overwrite]
-WindowsMcpClient --endpoint https://<호스트>/mcp download --remote-path <경로> --local-path <파일>
-WindowsMcpClient --endpoint https://<호스트>/mcp upload-many --manifest-file <목록.json> [--overwrite]
-WindowsMcpClient --endpoint https://<호스트>/mcp download-many --manifest-file <목록.json>
+client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<호스트>/mcp call-tool --name <도구> --arguments-file <인자.json>
+client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<호스트>/mcp batch --calls-file <호출.json>
+client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<호스트>/mcp upload --local-path <파일> --remote-path <경로> [--overwrite]
+client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<호스트>/mcp download --remote-path <경로> --local-path <파일>
+client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<호스트>/mcp upload-many --manifest-file <목록.json> [--overwrite]
+client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<호스트>/mcp download-many --manifest-file <목록.json>
 ```
 
 `batch`는 서버의 `Batch` 도구를 호출합니다.

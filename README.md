@@ -95,12 +95,12 @@ client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<host>/mcp li
 - The timeout defaults to 300 seconds per request; change it with `--timeout-seconds <seconds>`.
 
 ```cmd
-WindowsMcpClient --endpoint https://<host>/mcp call-tool --name <tool> --arguments-file <arguments.json>
-WindowsMcpClient --endpoint https://<host>/mcp batch --calls-file <calls.json>
-WindowsMcpClient --endpoint https://<host>/mcp upload --local-path <file> --remote-path <path> [--overwrite]
-WindowsMcpClient --endpoint https://<host>/mcp download --remote-path <path> --local-path <file>
-WindowsMcpClient --endpoint https://<host>/mcp upload-many --manifest-file <manifest.json> [--overwrite]
-WindowsMcpClient --endpoint https://<host>/mcp download-many --manifest-file <manifest.json>
+client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<host>/mcp call-tool --name <tool> --arguments-file <arguments.json>
+client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<host>/mcp batch --calls-file <calls.json>
+client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<host>/mcp upload --local-path <file> --remote-path <path> [--overwrite]
+client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<host>/mcp download --remote-path <path> --local-path <file>
+client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<host>/mcp upload-many --manifest-file <manifest.json> [--overwrite]
+client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<host>/mcp download-many --manifest-file <manifest.json>
 ```
 
 `batch` calls the server's `Batch` tool.
