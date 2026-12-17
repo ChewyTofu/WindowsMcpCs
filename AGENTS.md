@@ -82,4 +82,3 @@ Do not judge success from related tests alone.
 
 Pre-commit checks follow the [verification checklist](GenDocs/verification-checklist.md).
 The items live only in that document; do not duplicate them here.
-
