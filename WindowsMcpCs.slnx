@@ -1,0 +1,15 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/WindowsMcpCs/WindowsMcpCs.csproj" />
+    <Project Path="src/HashId/HashId.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/WindowsMcpCs.Tests/WindowsMcpCs.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Solution Items/">
+    <File Path="README.ko.md" />
+    <File Path="README.md" />
+    <File Path="AGENTS.ko.md" />
+    <File Path="AGENTS.md" />
+  </Folder>
+</Solution>

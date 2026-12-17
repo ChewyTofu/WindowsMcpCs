@@ -1,0 +1,178 @@
+using System.Text.Json.Nodes;
+using WindowsMcpCs.Authorization;
+using WindowsMcpCs.Mcp;
+using WindowsMcpCs.Tools;
+
+// Minimal test runner (no external packages): prints PASS/FAIL per case,
+// exit code = number of failures.
+var failures = 0;
+void Check(string name, bool condition, string detail = "")
+{
+    Console.WriteLine($"{(condition ? "PASS" : "FAIL")} {name} {detail}");
+    if (!condition) failures++;
+}
+
+var tmp = Directory.CreateDirectory(
+    Path.Combine(Path.GetTempPath(), "windowsmcpcs-tests-" + Guid.NewGuid().ToString("N")));
+try
+{
+    // Config parsing + authorization inheritance
+    var configPath = Path.Combine(tmp.FullName, "config.toml");
+    File.WriteAllText(configPath, """
+        [server]
+        transport = "streamable-http"
+        host = "0.0.0.0"
+        port = 8123
+        auth_key = "test-key"
+
+        [tools]
+        exclude = ["Process", "Registry"]
+
+        [authorization]
+        active_mode = "Development"
+
+        [authorization.modes.Default.tools]
+        PowerShell = "ask"
+        Click = "allow+control"
+        "FileSystem.read" = "allow"
+        "Registry.get" = "deny"
+
+        [authorization.modes.Development]
+        extends = "Default"
+
+        [authorization.modes.Development.tools]
+        PowerShell = "allow"
+        """);
+    var config = ServerConfig.Load(configPath);
+    Check("config port", config.Port == 8123);
+    Check("config exclude", config.Exclude.Contains("Registry"));
+    Check("auth child wins", config.RuleFor("PowerShell") == "allow");
+    Check("auth inherited", config.RuleFor("FileSystem.read") == "allow");
+    Check("auth unknown leaf null", config.RuleFor("Nope") == null);
+
+    var gate = new AuthorizationGate(config);
+    Check("gate allow", gate.Authorize("PowerShell", new JsonObject()).Allowed);
+    Check("gate control flag",
+        gate.Authorize("Click", new JsonObject()) is { Allowed: true, NeedsControl: true });
+    Check("gate no-rule deny", !gate.Authorize("Scrape", new JsonObject()).Allowed);
+    Check("gate terminal follows powershell",
+        gate.Authorize("Terminal", new JsonObject { ["mode"] = "start" }).Allowed);
+    Check("gate hashid read exempt",
+        gate.Authorize("HashId", new JsonObject { ["command"] = "check" }).Allowed);
+    Check("gate hashid write needs rule",
+        !gate.Authorize("HashId", new JsonObject { ["command"] = "update" }).Allowed);
+    Check("leaf filesystem", AuthorizationGate.LeafFor("FileSystem",
+        new JsonObject { ["mode"] = "write" }) == "FileSystem.write");
+
+    // Tool definitions cover the Python tool set plus HashId
+    var dispatcher = new ToolDispatcher(config);
+    var names = dispatcher.VisibleTools()
+        .Select(t => t!["name"]!.GetValue<string>()).ToHashSet();
+    foreach (var expected in new[]
+             {
+                 "ControlStatus", "Batch", "App", "DisplayInventory", "PowerShell",
+                 "FileSystem", "Snapshot", "Screenshot", "Click", "Type", "Scroll",
+                 "Move", "Shortcut", "Wait", "WaitFor", "Scrape", "MultiSelect",
+                 "MultiEdit", "Clipboard", "Notification", "Terminal", "HashId",
+             })
+        Check($"tool present {expected}", names.Contains(expected));
+
+    // FileSystem round trip + missing path body convention
+    var file = Path.Combine(tmp.FullName, "a.txt");
+    var write = await dispatcher.CallAsync("FileSystem", new JsonObject
+    { ["mode"] = "write", ["path"] = file, ["content"] = "hello" });
+    // FileSystem.write has no rule in this config: must be denied.
+    Check("filesystem write denied without rule", write.IsError, write.PlainText());
+    File.WriteAllText(file, "hello world");
+    var read = await dispatcher.CallAsync("FileSystem", new JsonObject
+    { ["mode"] = "read", ["path"] = file });
+    Check("filesystem read", read.PlainText() == "hello world");
+    var missing = await dispatcher.CallAsync("FileSystem", new JsonObject
+    { ["mode"] = "read", ["path"] = Path.Combine(tmp.FullName, "nope.txt") });
+    Check("filesystem missing body",
+        missing.PlainText().StartsWith("Error: Path not found:"));
+
+    // PowerShell execution
+    var ps = await dispatcher.CallAsync("PowerShell", new JsonObject
+    { ["command"] = "Write-Output 42" });
+    Check("powershell output", ps.PlainText().Contains("42"), ps.PlainText());
+    Check("powershell status", ps.PlainText().Contains("Status Code: 0"));
+
+    // Batch: sequential, expect, skipped after failure
+    var batch = await dispatcher.CallAsync("Batch", new JsonObject
+    {
+        ["calls"] = new JsonArray
+        {
+            new JsonObject
+            {
+                ["name"] = "PowerShell",
+                ["arguments"] = new JsonObject { ["command"] = "Write-Output ok" },
+                ["expect"] = new JsonObject { ["contains"] = "ok" },
+            },
+            new JsonObject
+            {
+                ["name"] = "PowerShell",
+                ["arguments"] = new JsonObject { ["command"] = "Write-Output nope" },
+                ["expect"] = new JsonObject { ["contains"] = "missing" },
+            },
+            new JsonObject
+            {
+                ["name"] = "PowerShell",
+                ["arguments"] = new JsonObject { ["command"] = "Write-Output later" },
+            },
+        },
+    });
+    var results = JsonNode.Parse(batch.PlainText())!["results"]!.AsArray();
+    Check("batch step0 ok", results[0]!["status"]!.GetValue<string>() == "ok");
+    Check("batch step1 expect_failed",
+        results[1]!["status"]!.GetValue<string>() == "expect_failed");
+    Check("batch step2 skipped",
+        results[2]!["status"]!.GetValue<string>() == "skipped");
+
+    // Terminal session keeps state
+    var start = await dispatcher.CallAsync("Terminal", new JsonObject
+    { ["mode"] = "start", ["shell"] = "cmd" });
+    var sessionId = start.PlainText().Split('\n')[0].Split(':')[1].Trim();
+    Check("terminal start", sessionId.StartsWith("term-"), start.PlainText());
+    await dispatcher.CallAsync("Terminal", new JsonObject
+    {
+        ["mode"] = "send", ["session_id"] = sessionId,
+        ["command"] = "set WMCS_TEST=alive", ["wait_seconds"] = 0.5,
+    });
+    var echo = await dispatcher.CallAsync("Terminal", new JsonObject
+    {
+        ["mode"] = "send", ["session_id"] = sessionId,
+        ["command"] = "echo %WMCS_TEST%", ["wait_seconds"] = 0.5,
+    });
+    Check("terminal state kept", echo.PlainText().Contains("alive"), echo.PlainText());
+    // Terminal.close has no rule here; close through a fresh dispatcher would
+    // still deny, so just verify denial is reported, session dies with process.
+    var close = await dispatcher.CallAsync("Terminal", new JsonObject
+    { ["mode"] = "close", ["session_id"] = sessionId });
+    Check("terminal close denied without rule", close.IsError);
+
+    // HashId module through the tool (read command, empty registry)
+    var registry = Path.Combine(tmp.FullName, "hash-registry");
+    Directory.CreateDirectory(registry);
+    File.WriteAllText(Path.Combine(registry, "config.json"),
+        "{\"repositories\":{}}");
+    var hash = await dispatcher.CallAsync("HashId", new JsonObject
+    {
+        ["command"] = "new-id", ["registry_root"] = registry,
+        ["args"] = new JsonArray(),
+    });
+    Check("hashid new-id", !hash.IsError &&
+          System.Text.RegularExpressions.Regex.IsMatch(
+              hash.PlainText().Trim(), "^[0-9a-f]{6}$"), hash.PlainText());
+
+    // HTML stripping for Scrape
+    Check("strip html", SystemTools.StripHtml(
+        "<html><script>x</script><p>Hello &amp; bye</p></html>").Contains("Hello & bye"));
+}
+finally
+{
+    try { tmp.Delete(recursive: true); } catch { }
+}
+
+Console.WriteLine(failures == 0 ? "ALL TESTS PASSED" : $"{failures} FAILURES");
+return failures;
