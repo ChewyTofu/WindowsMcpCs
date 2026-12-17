@@ -156,7 +156,7 @@ internal sealed class TerminalSessions
                 : ("cmd.exe", new[] { "/Q" });
             var proc = interactive
                 ? WinProcessLauncher.Start(file, args, cwd: cwd,
-                    newConsole: true,
+                    newConsole: true, showNoActivate: true,
                     title: WindowTitle(sessionId, "interactive"))
                 : WinProcessLauncher.Start(file, args, cwd: cwd,
                     stdin: StdInMode.Pipe, stdout: StdOutMode.Pipe,
@@ -231,7 +231,8 @@ internal sealed class TerminalSessions
             Encoding.ASCII);
         session.Viewer = WinProcessLauncher.Start(
             "cmd.exe", ["/k", Path.GetFileName(batPath)],
-            cwd: Path.GetDirectoryName(batPath), newConsole: true);
+            cwd: Path.GetDirectoryName(batPath), newConsole: true,
+            showNoActivate: true);
     }
 
     private static void OpenConsoleHelper(Session session)
@@ -300,9 +301,20 @@ internal sealed class TerminalSessions
             [DllImport("kernel32.dll", SetLastError = true)]
             static extern bool WriteConsoleInputW(IntPtr handle,
                 InputRecord[] records, uint len, out uint written);
+            [DllImport("kernel32.dll", SetLastError = true)]
+            static extern bool FlushConsoleInputBuffer(IntPtr handle);
             static IntPtr hin, hout;
+            static bool flushed;
             static void Inject(string text)
             {
+                if (!flushed)
+                {
+                    // Drop anything typed into the fresh console before
+                    // the first agent command, so stray keys cannot
+                    // merge into that command's line.
+                    FlushConsoleInputBuffer(hin);
+                    flushed = true;
+                }
                 var records = new InputRecord[text.Length * 2];
                 var i = 0;
                 foreach (var ch in text)

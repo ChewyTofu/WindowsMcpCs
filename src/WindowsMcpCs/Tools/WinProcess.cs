@@ -98,6 +98,7 @@ internal static class WinProcessLauncher
         StdOutMode stdout = StdOutMode.Inherit,
         StdErrMode stderr = StdErrMode.Inherit,
         bool newConsole = false,
+        bool showNoActivate = false,
         bool noWindow = false,
         bool newProcessGroup = false,
         string? title = null)
@@ -109,6 +110,13 @@ internal static class WinProcessLauncher
             cb = Marshal.SizeOf<WinNative.StartupInfo>(),
             lpTitle = title,
         };
+        if (showNoActivate)
+        {
+            // Show the new console without activating it: the window is
+            // visible but the user's keyboard focus stays where it was.
+            si.dwFlags |= WinNative.StartfUseShowWindow;
+            si.wShowWindow = WinNative.SwShowNoActivate;
+        }
         var redirect = stdin != StdInMode.Inherit ||
                        stdout != StdOutMode.Inherit ||
                        stderr != StdErrMode.Inherit;
@@ -261,6 +269,8 @@ internal static class WinNative
     public const int StdInputHandle = -10;
     public const int StdOutputHandle = -11;
     public const int StdErrorHandle = -12;
+    public const uint StartfUseShowWindow = 0x1;
+    public const short SwShowNoActivate = 4;
     public const uint StartfUseStdHandles = 0x100;
     public const uint CreateNewConsole = 0x10;
     public const uint CreateNewProcessGroup = 0x200;

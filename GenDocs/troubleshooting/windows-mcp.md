@@ -36,3 +36,10 @@ While the server is running, `windows-mcp-cs.exe` is locked and the Release buil
 That is not a compile error.
 Stop the server and build again.
 Replacing and restarting the server is the user's step.
+
+## Terminal window focus and first-command contamination
+
+Confirmed 2026-12-18: opening an interactive session stole the user's keyboard focus, and keys typed at that moment merged into the first command (`lecho`, `34543echo`; reproduced 1 in 10).
+The cause is that interactive commands are injected as key events into the real console input queue, shared with the physical keyboard.
+Interactive and mirror windows now open without activation so focus stays put, and the input queue is flushed before the first injection.
+The fix does not apply to a running server until it is restarted.
