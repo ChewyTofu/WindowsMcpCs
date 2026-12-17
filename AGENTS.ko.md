@@ -19,7 +19,7 @@
 ## 이 프로젝트의 구조
 
 - 이 저장소는 PC 데스크톱 도구와 명령 실행을 제공하는 C# MCP 서버 저장소입니다.
-  Python으로 만든 옛 Windows-MCP 저장소는 삭제될 예정이며, 이 저장소가 그 자리를 대체합니다.
+  upstream인 CursorTouch/Windows-MCP의 Python 구현을 C#으로 포팅해 이어갑니다.
   도구 의미의 원본은 이 저장소의 도구 정의(`src/WindowsMcpCs/Mcp/tool-definitions.json`)와 테스트입니다.
   새로 구현하면서 모드·조건·반환 필드를 지어내지 말고 도구 정의와 테스트를 함께 갱신합니다.
 - `src/WindowsMcpCs`: MCP 서버 본체입니다.

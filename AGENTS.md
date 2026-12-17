@@ -19,7 +19,7 @@
 ## Structure of this project
 
 - This repository is the C# MCP server providing PC desktop tools and command execution.
-  The old Python Windows-MCP repository will be deleted, and this repository replaces it.
+  It ports the Python implementation of its upstream, CursorTouch/Windows-MCP, to C# and carries it forward.
   The source of tool semantics is this repository's tool definitions (`src/WindowsMcpCs/Mcp/tool-definitions.json`) and tests.
   Never invent modes, conditions, or return fields while reimplementing; compare against the original.
 - `src/WindowsMcpCs`: the MCP server itself.
