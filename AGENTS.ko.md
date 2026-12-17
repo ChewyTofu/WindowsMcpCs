@@ -30,6 +30,15 @@
   서버와 코드가 섞이지 않게 별도 프로젝트로 유지합니다.
   해시 도구 자체의 화면은 GUI에 넣지 않습니다.
   쓰기 명령 인가는 `FileSystem.write` 규칙을 따르고, 읽기 명령은 권한 설정이 필요 없습니다.
+- `client/WindowsMcpClient.csproj`: 서버를 호출하는 에이전트 클라이언트입니다.
+  `net10.0` 플랫폼 무관이며 `dotnet build client\WindowsMcpClient.csproj -c Release`로 따로 빌드합니다.
+  명령은 `list-tools`, `call-tool`, `batch`, `upload`, `download`, `upload-many`, `download-many`입니다.
+  엔드포인트는 `--endpoint`·`WINDOWS_MCP_ENDPOINT`·`--config` JSON으로, 토큰은 환경 변수
+  (기본 `WINDOWS_MCP_TOKEN`, `--token-env`로 변경)에서만 가져옵니다.
+  제한 시간은 요청마다 기본 300초이며 `--timeout-seconds`로 바꿉니다.
+  실행 예시의 원본은 [README 클라이언트 절](README.ko.md#클라이언트)입니다.
+  토큰 없이 로컬 서버에 `list-tools`를 보내면 HTTP 401이 정상적인 인증 경계 확인이며,
+  이를 피하려고 config에서 키를 꺼내 쓰지 않습니다.
 - `tools/WindowsMcpConfigGui`: config GUI입니다.
 - `tests/WindowsMcpCs.Tests`: 외부 패키지 없는 테스트 러너입니다.
 - 사용자 문서는 루트 `README.ko.md`가 원본이고 `README.md`가 영어판입니다.

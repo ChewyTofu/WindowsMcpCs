@@ -73,6 +73,41 @@ transfer `/files`, `/files/batch/upload`, `/files/batch/download`,
 wire-compatible with the existing VM client. `/files` is authorized
 per file as `FileSystem.read`/`FileSystem.write`.
 
+## Client
+
+`client/` holds `WindowsMcpClient`, the agent client that calls this server.
+It targets `net10.0`, is platform-independent, and builds separately from the server.
+
+```cmd
+dotnet build client\WindowsMcpClient.csproj -c Release
+client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<host>/mcp list-tools
+```
+
+- Give the endpoint with `--endpoint`, the `WINDOWS_MCP_ENDPOINT` environment variable,
+  or a `--config <file>` JSON object (`endpoint`, `tokenEnv`, `timeoutSeconds`).
+  Do not hardcode the address or port in code or documents; take them from the actual
+  config and connection state.
+  From the same PC the form is `http://127.0.0.1:<port from config>/mcp`.
+- The auth token is read only from an environment variable.
+  The default variable is `WINDOWS_MCP_TOKEN`; change it with `--token-env <name>`.
+  Never put the token value in an argument, a config file, or a document.
+  With no token, or a mismatched one, the server returns HTTP 401.
+- The timeout defaults to 300 seconds per request; change it with `--timeout-seconds <seconds>`.
+
+```cmd
+WindowsMcpClient --endpoint https://<host>/mcp call-tool --name <tool> --arguments-file <arguments.json>
+WindowsMcpClient --endpoint https://<host>/mcp batch --calls-file <calls.json>
+WindowsMcpClient --endpoint https://<host>/mcp upload --local-path <file> --remote-path <path> [--overwrite]
+WindowsMcpClient --endpoint https://<host>/mcp download --remote-path <path> --local-path <file>
+WindowsMcpClient --endpoint https://<host>/mcp upload-many --manifest-file <manifest.json> [--overwrite]
+WindowsMcpClient --endpoint https://<host>/mcp download-many --manifest-file <manifest.json>
+```
+
+`batch` calls the server's `Batch` tool.
+The calls file is a calls array or a `Batch` arguments object.
+A bundle-transfer manifest is `[{"local_path": "...", "remote_path": "..."}]`.
+The source for per-tool arguments is the tool descriptions and `inputSchema` from `list-tools`.
+
 ## Why it changed
 
 The existing structure could only enable or exclude whole tools.

@@ -30,6 +30,17 @@
   Keep it a separate project so its code does not mix with the server.
   The hash tool itself has no GUI screen.
   Write commands follow the `FileSystem.write` rule; read commands need no permission setting.
+- `client/WindowsMcpClient.csproj`: the agent client that calls the server.
+  It is platform-independent `net10.0` and builds separately with
+  `dotnet build client\WindowsMcpClient.csproj -c Release`.
+  Commands are `list-tools`, `call-tool`, `batch`, `upload`, `download`, `upload-many`, and `download-many`.
+  The endpoint comes from `--endpoint`, `WINDOWS_MCP_ENDPOINT`, or a `--config` JSON file;
+  the token comes only from an environment variable
+  (default `WINDOWS_MCP_TOKEN`, changed with `--token-env`).
+  The timeout defaults to 300 seconds per request; change it with `--timeout-seconds`.
+  Run examples live in the [README client section](README.md#client).
+  A `list-tools` call to the local server without a token returning HTTP 401 is the
+  expected auth-boundary check; do not work around it by extracting the key from the config.
 - `tools/WindowsMcpConfigGui`: the config GUI.
 - `tests/WindowsMcpCs.Tests`: the test runner with no external packages.
 - The user document original is the root `README.ko.md`; `README.md` is the English edition.

@@ -74,6 +74,40 @@ HTTP 엔드포인트는 `/mcp`(Streamable HTTP/SSE JSON-RPC)와
 기존 VM 클라이언트와 와이어 호환입니다. `/files`도 파일마다
 `FileSystem.read`/`FileSystem.write` 인가를 거칩니다.
 
+## 클라이언트
+
+`client/`에는 이 서버를 호출하는 에이전트 클라이언트 `WindowsMcpClient`가 있습니다.
+`net10.0`이라 플랫폼에 묶이지 않으며, 서버와 따로 빌드합니다.
+
+```cmd
+dotnet build client\WindowsMcpClient.csproj -c Release
+client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<호스트>/mcp list-tools
+```
+
+- 엔드포인트는 `--endpoint`, 환경 변수 `WINDOWS_MCP_ENDPOINT`,
+  또는 `--config <파일>`의 JSON(`endpoint`, `tokenEnv`, `timeoutSeconds`)으로 줍니다.
+  주소와 포트를 코드나 문서에 하드코딩하지 않고 실제 config와 연결 상태에서 가져옵니다.
+  같은 PC에서 부를 때는 `http://127.0.0.1:<config의 포트>/mcp` 형태입니다.
+- 인증 토큰은 환경 변수에서만 읽습니다.
+  기본 변수 이름은 `WINDOWS_MCP_TOKEN`이고 `--token-env <이름>`으로 바꿉니다.
+  토큰 값을 인자, config 파일, 문서에 적지 않습니다.
+  토큰이 없거나 어긋나면 서버가 HTTP 401을 반환합니다.
+- 제한 시간은 요청마다 기본 300초이며 `--timeout-seconds <초>`로 바꿉니다.
+
+```cmd
+WindowsMcpClient --endpoint https://<호스트>/mcp call-tool --name <도구> --arguments-file <인자.json>
+WindowsMcpClient --endpoint https://<호스트>/mcp batch --calls-file <호출.json>
+WindowsMcpClient --endpoint https://<호스트>/mcp upload --local-path <파일> --remote-path <경로> [--overwrite]
+WindowsMcpClient --endpoint https://<호스트>/mcp download --remote-path <경로> --local-path <파일>
+WindowsMcpClient --endpoint https://<호스트>/mcp upload-many --manifest-file <목록.json> [--overwrite]
+WindowsMcpClient --endpoint https://<호스트>/mcp download-many --manifest-file <목록.json>
+```
+
+`batch`는 서버의 `Batch` 도구를 호출합니다.
+호출 파일은 호출 배열이거나 `Batch` 인자 객체입니다.
+묶음 전송 목록 파일은 `[{"local_path": "...", "remote_path": "..."}]` 형태입니다.
+도구별 인자의 원본은 `list-tools`가 주는 도구 설명과 `inputSchema`입니다.
+
 ## 왜 바꿨는지
 
 기존 구조는 도구를 켜고 끄는 수준이었습니다.
