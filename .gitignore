@@ -4,3 +4,11 @@ obj/
 .vs/
 *.user
 checkpoint.md
+
+# Temp / test artifacts
+*.suo
+*.userosscache
+*.sln.docstates
+TestResults/
+.tmp-*
+*.log
