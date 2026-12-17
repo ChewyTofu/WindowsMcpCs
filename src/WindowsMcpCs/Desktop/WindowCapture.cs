@@ -13,7 +13,7 @@ internal sealed class WindowCaptureError(string message) : Exception(message);
 internal static class WindowCapture
 {
     internal sealed record Info(
-        long Hwnd, string Title, uint Pid, string ProcessName, bool Minimized);
+        IntPtr Hwnd, string Title, uint Pid, string ProcessName, bool Minimized);
 
     internal static string PyRepr(string value)
     {
@@ -30,12 +30,12 @@ internal static class WindowCapture
     {
         var pid = Win32.WindowPid(hwnd);
         return new Info(
-            hwnd.ToInt64(), Win32.WindowTitle(hwnd), pid,
+            hwnd, Win32.WindowTitle(hwnd), pid,
             Win32.ProcessNameForPid(pid), Win32.IsIconic(hwnd));
     }
 
     private static bool Matches(
-        Info info, string? title, string? processName, long? pid)
+        Info info, string? title, string? processName, int? pid)
     {
         if (!string.IsNullOrEmpty(title) &&
             !info.Title.Contains(title, StringComparison.OrdinalIgnoreCase))
@@ -56,15 +56,14 @@ internal static class WindowCapture
     }
 
     internal static Info Resolve(
-        long? hwnd, string? title, string? processName, long? pid)
+        IntPtr? hwnd, string? title, string? processName, int? pid)
     {
         if (hwnd is { } handle)
         {
-            var ptr = new IntPtr(handle);
-            if (!Win32.IsWindow(ptr))
+            if (!Win32.IsWindow(handle))
                 throw new WindowCaptureError(
                     $"No window with hwnd={handle} exists.");
-            var info = Describe(ptr);
+            var info = Describe(handle);
             if (!Matches(info, title, processName, pid))
                 throw new WindowCaptureError(
                     $"Window hwnd={handle} ({PyRepr(info.Title)}, pid={info.Pid}, " +
@@ -142,7 +141,7 @@ internal static class WindowCapture
     }
 
     internal static (Bitmap Image, Info Info, bool Restored) Capture(
-        long? hwnd, string? title, string? processName, long? pid,
+        IntPtr? hwnd, string? title, string? processName, int? pid,
         bool restoreMinimized)
     {
         var info = Resolve(hwnd, title, processName, pid);
@@ -156,19 +155,19 @@ internal static class WindowCapture
                     $"title={PyRepr(info.Title)}. " +
                     "Pass restore_minimized=true to explicitly restore it first " +
                     "(it will stay restored), or restore it yourself and retry.");
-            Win32.ShowWindow(new IntPtr(info.Hwnd), Win32.SwRestore);
+            Win32.ShowWindow(info.Hwnd, Win32.SwRestore);
             restored = true;
             for (var i = 0; i < 50; i++)
             {
-                if (!Win32.IsIconic(new IntPtr(info.Hwnd))) break;
+                if (!Win32.IsIconic(info.Hwnd)) break;
                 Thread.Sleep(20);
             }
             Thread.Sleep(150);
-            info = Describe(new IntPtr(info.Hwnd));
+            info = Describe(info.Hwnd);
             if (info.Minimized)
                 throw new WindowCaptureError(
                     $"Window hwnd={info.Hwnd} stayed minimized after restore attempt.");
         }
-        return (PrintWindowBitmap(new IntPtr(info.Hwnd)), info, restored);
+        return (PrintWindowBitmap(info.Hwnd), info, restored);
     }
 }

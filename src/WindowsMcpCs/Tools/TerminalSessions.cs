@@ -102,6 +102,18 @@ internal sealed class TerminalSessions
     private readonly Dictionary<string, Session> _sessions = new();
     private readonly object _gate = new();
 
+    /// <summary>window_mode='interactive' alone implies visible=true;
+    /// only an explicit visible=false conflicts with it. Omitted visible
+    /// with mirror stays hidden.</summary>
+    internal static bool ResolveVisible(string windowModeKey, bool? visible)
+    {
+        if (windowModeKey == "interactive" && visible == false)
+            throw new ArgumentException(
+                "window_mode='interactive' conflicts with visible=false; " +
+                "omit visible or set visible=true");
+        return visible ?? windowModeKey == "interactive";
+    }
+
     private static string WindowTitle(string sessionId, string windowMode)
     {
         var title = $"Windows-MCP Terminal {sessionId} ({windowMode})";
@@ -109,7 +121,7 @@ internal sealed class TerminalSessions
     }
 
     public Session Start(string? shell, string? cwd, string? name,
-        bool visible = false, string? windowMode = "mirror")
+        bool? visible = null, string? windowMode = "mirror")
     {
         var shellKey = (string.IsNullOrEmpty(shell) ? "cmd" : shell)
             .Trim().ToLowerInvariant();
@@ -125,9 +137,7 @@ internal sealed class TerminalSessions
             throw new ArgumentException(
                 $"unknown window_mode {PyText.Repr(windowMode ?? "")}; use " +
                 "'mirror' or 'interactive'");
-        if (windowModeKey == "interactive" && !visible)
-            throw new ArgumentException(
-                "window_mode='interactive' requires visible=true");
+        var visibleValue = ResolveVisible(windowModeKey, visible);
         var sessionId = (name ?? "").Trim();
         if (sessionId.Length == 0)
             sessionId = Guid.NewGuid().ToString("N")[..12];
@@ -139,7 +149,7 @@ internal sealed class TerminalSessions
                 !existing.Proc.HasExited)
                 throw new ArgumentException(
                     $"terminal session {PyText.Repr(sessionId)} is already running");
-            var interactive = visible && windowModeKey == "interactive";
+            var interactive = visibleValue && windowModeKey == "interactive";
             var (file, args) = shellKey == "powershell"
                 ? ("powershell.exe",
                    new[] { "-NoLogo", "-NoExit", "-NoProfile" })
@@ -154,9 +164,9 @@ internal sealed class TerminalSessions
             session = new Session
             {
                 Id = sessionId, Shell = shellKey, Cwd = cwd, Proc = proc,
-                Visible = visible, WindowMode = windowModeKey,
+                Visible = visibleValue, WindowMode = windowModeKey,
             };
-            if (visible)
+            if (visibleValue)
             {
                 try
                 {
@@ -239,7 +249,10 @@ internal sealed class TerminalSessions
 
     /// <summary>Helper attached to the interactive shell's console:
     /// injects stdin lines as key events, reads completed screen lines
-    /// back to stdout. Same algorithm as the Python helper.</summary>
+    /// back to stdout. Same algorithm as the Python helper. The embedded
+    /// C# must stay C# 5 compatible: Windows PowerShell 5.1 Add-Type
+    /// uses the old compiler and rejects e.g. 'out var', which killed
+    /// the helper at startup ('The pipe is being closed.' on send).</summary>
     private static string ConsoleHelperScript(int shellPid) => $$"""
         $src = @'
         using System;
@@ -307,12 +320,16 @@ internal sealed class TerminalSessions
                     }
                 }
                 if (records.Length > 0)
+                {
+                    uint written;
                     WriteConsoleInputW(hin, records, (uint)records.Length,
-                        out var written);
+                        out written);
+                }
             }
             static string[] CompletedLines()
             {
-                if (!GetConsoleScreenBufferInfo(hout, out var info))
+                ScreenInfo info;
+                if (!GetConsoleScreenBufferInfo(hout, out info))
                     return null;
                 var width = info.Size.X;
                 var cursorY = info.Cursor.Y;
@@ -323,8 +340,9 @@ internal sealed class TerminalSessions
                 for (var y = start; y < cursorY; y++)
                 {
                     var coord = new Coord { X = 0, Y = (short)y };
+                    uint read;
                     if (ReadConsoleOutputCharacterW(hout, buf, (uint)width,
-                            coord, out var read))
+                            coord, out read))
                         lines[y - start] = new string(buf, 0,
                             (int)Math.Min(read, (uint)width)).TrimEnd();
                     else
@@ -426,6 +444,11 @@ internal sealed class TerminalSessions
             throw new ArgumentException(
                 $"terminal session {PyText.Repr(session.Id)} has exited " +
                 $"(exit code {session.Proc.ExitCode})");
+        if (session.Helper is { HasExited: true } helper)
+            throw new ArgumentException(
+                $"interactive console helper for session " +
+                $"{PyText.Repr(session.Id)} has exited " +
+                $"(exit code {helper.ExitCode}); close and restart the session");
         var target = session.Helper ?? session.Proc;
         var bytes = Utf8NoBom.GetBytes(command + "\n");
         target.Stdin!.Write(bytes, 0, bytes.Length);

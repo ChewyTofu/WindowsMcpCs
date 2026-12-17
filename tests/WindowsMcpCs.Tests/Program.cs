@@ -177,6 +177,59 @@ try
         System.Text.RegularExpressions.Regex.IsMatch(unnamedId, "^[0-9a-f]{12}$"),
         unnamed.PlainText());
 
+    // window_mode='interactive' alone implies visible=true; explicit
+    // visible=false + interactive conflicts. Resolution is checked
+    // directly so no real console window opens in tests.
+    var conflict = await dispatcher.CallAsync("Terminal", new JsonObject
+    {
+        ["mode"] = "start", ["shell"] = "cmd", ["name"] = "cs-conflict",
+        ["visible"] = false, ["window_mode"] = "interactive",
+    });
+    Check("terminal interactive + visible=false conflicts",
+        conflict.IsError && conflict.PlainText().Contains("conflicts with visible=false"),
+        conflict.PlainText());
+    Check("terminal interactive implies visible",
+        TerminalSessions.ResolveVisible("interactive", null));
+    Check("terminal mirror omitted visible stays hidden",
+        !TerminalSessions.ResolveVisible("mirror", null));
+    Check("terminal mirror visible=true stays visible",
+        TerminalSessions.ResolveVisible("mirror", true));
+    var mirrorStart = await dispatcher.CallAsync("Terminal", new JsonObject
+    {
+        ["mode"] = "start", ["shell"] = "cmd", ["name"] = "cs-mirror-check",
+        ["window_mode"] = "mirror",
+    });
+    var mirrorStatus = JsonNode.Parse(mirrorStart.PlainText())!;
+    Check("terminal mirror without visible stays hidden",
+        mirrorStatus["visible"]!.GetValue<bool>() == false &&
+        mirrorStatus["window_mode"]!.GetValue<string>() == "mirror",
+        mirrorStart.PlainText());
+    await dispatcher.CallAsync("Terminal", new JsonObject
+    { ["mode"] = "close", ["session_id"] = "cs-mirror-check" });
+
+    // Interactive session: send must reach the shell through the console
+    // helper (regression: helper died at startup, send got
+    // 'The pipe is being closed.').
+    var interactiveStart = await dispatcher.CallAsync("Terminal", new JsonObject
+    {
+        ["mode"] = "start", ["shell"] = "cmd", ["name"] = "cs-interactive-check",
+        ["window_mode"] = "interactive",
+    });
+    Check("terminal interactive start ok", !interactiveStart.IsError,
+        interactiveStart.PlainText());
+    await Task.Delay(1500);
+    var interactiveSend = await dispatcher.CallAsync("Terminal", new JsonObject
+    {
+        ["mode"] = "send", ["session_id"] = "cs-interactive-check",
+        ["command"] = "echo INTERACTIVE_ALIVE", ["wait_seconds"] = 3.0,
+    });
+    Check("terminal interactive send reaches shell",
+        !interactiveSend.IsError &&
+        interactiveSend.PlainText().Contains("INTERACTIVE_ALIVE"),
+        interactiveSend.PlainText());
+    await dispatcher.CallAsync("Terminal", new JsonObject
+    { ["mode"] = "close", ["session_id"] = "cs-interactive-check" });
+
     // WaitFor: original five conditions, aliases, validation wording.
     Check("waitfor alias focused",
         SystemTools.NormalizeWaitForCondition("focused", null, null, 10, 0.25)

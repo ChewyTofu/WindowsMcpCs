@@ -15,10 +15,10 @@
 `Screenshot`의 `window_hwnd`와 `pid`를 함께 지정합니다.
 최소화된 창은 `restore_minimized`를 명시하지 않으면 조용히 복원하지 않고 오류를 냅니다.
 
-2026-12-18 확인된 문제: `Screenshot`에 `pid`를 정수로 줘도 `pid must be an integer` 오류가 났고, `window_hwnd`를 정수로 줘도 `window_hwnd must be an integer` 오류가 났습니다.
-Batch 경유와 직접 호출 모두 같은 오류였습니다.
-원인은 아직 확정하지 않았으므로, 고쳤다고 보고하지 않습니다.
-우회는 `window_title`이나 `process_name`으로 대상을 지정하거나 전체 화면을 캡처하는 것입니다.
+2026-12-18에 고쳐진 문제: `Screenshot`에 `pid`를 정수로 줘도 `pid must be an integer` 오류가 났고, `window_hwnd`를 정수로 줘도 같은 오류가 났습니다.
+원인은 C# `int`로 만들어진 JSON 값이 `long` 변환에 답하지 않는 것이었고, `window_hwnd`가 Int32 범위를 넘으면 검증 단계에서도 거부됐습니다.
+지금은 `window_hwnd`를 `IntPtr`로, `pid`를 `int`로 읽고, Int32 범위를 넘는 핸들도 받습니다.
+서버를 재시작하기 전에는 실행 중인 서버에 이 수정이 적용되지 않습니다.
 
 ## 서버가 시작되지 않음
 

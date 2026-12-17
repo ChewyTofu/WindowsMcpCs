@@ -247,6 +247,23 @@ public static class DesktopTests
             comboError.PlainText().Contains(
                 "window capture cannot combine with display/region"),
             comboError.PlainText());
+        // Integer selectors must parse: pid as a C# int-backed JsonValue
+        // and window_hwnd above Int32 range (regression:
+        // 'pid must be an integer' for a plain integer argument).
+        var shotPid = tools.Screenshot(new JsonObject { ["pid"] = 999999 });
+        Check("screenshot pid int parses",
+            !shotPid.PlainText().Contains("must be an integer"),
+            shotPid.PlainText());
+        var shotHwnd = tools.Screenshot(new JsonObject
+        { ["window_hwnd"] = 5000000000L });
+        Check("screenshot window_hwnd large int parses",
+            !shotHwnd.PlainText().Contains("must be an integer"),
+            shotHwnd.PlainText());
+        var shotHwndText = tools.Screenshot(new JsonObject
+        { ["window_hwnd"] = "5000000000" });
+        Check("screenshot window_hwnd text parses",
+            !shotHwndText.PlainText().Contains("must be an integer"),
+            shotHwndText.PlainText());
 
         // Fuzzy + title case (Start Menu / window matching)
         Check("fuzzy extract",

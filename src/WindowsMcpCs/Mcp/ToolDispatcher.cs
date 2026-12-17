@@ -545,8 +545,9 @@ public sealed class ToolDispatcher
             {
                 try
                 {
-                    var parsed = Args.ParseInt(value, name);
-                    coerced = parsed;
+                    var parsed = Args.ParseLong(value, name);
+                    coerced = parsed is >= int.MinValue and <= int.MaxValue
+                        ? (int)parsed : parsed;
                     return CheckMinimum(name, schema, parsed);
                 }
                 catch (ArgumentException)

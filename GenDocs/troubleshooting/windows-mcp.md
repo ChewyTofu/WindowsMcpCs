@@ -15,10 +15,10 @@ When several windows share a title, do not pick the capture target by title alon
 Specify `Screenshot`'s `window_hwnd` and `pid` together.
 A minimized window is not silently restored; it errors unless `restore_minimized` is explicit.
 
-Confirmed on 2026-12-18: passing `pid` as an integer to `Screenshot` still returned `pid must be an integer`, and an integer `window_hwnd` likewise returned `window_hwnd must be an integer`.
-Both a Batch step and a direct call failed the same way.
-The cause is not yet established, so do not report it as fixed.
-Work around it by naming the target with `window_title` or `process_name`, or capture the full screen.
+Fixed on 2026-12-18: passing `pid` as an integer to `Screenshot` returned `pid must be an integer`, and an integer `window_hwnd` failed the same way.
+The cause was a JSON value backed by a C# `int` not answering a `long` conversion, and validation also rejected `window_hwnd` values above the Int32 range.
+`window_hwnd` is now read as `IntPtr` and `pid` as `int`, and handles above the Int32 range are accepted.
+The running server does not have this fix until it is restarted.
 
 ## Server does not start
 

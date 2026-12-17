@@ -42,6 +42,11 @@ public static class Args
     public static bool BoolOr(JsonObject a, string key, bool def) =>
         Bool(a, key, def);
 
+    /// <summary>Null when omitted, so callers can tell an explicit
+    /// false from no argument at all.</summary>
+    public static bool? BoolOrNull(JsonObject a, string key) =>
+        Has(a, key) ? ParseBool(a[key], key) : null;
+
     internal static bool ParseBool(JsonNode? node, string name)
     {
         if (node is JsonValue v)
@@ -103,46 +108,60 @@ public static class Args
 
     internal static int ParseInt(JsonNode? node, string name)
     {
+        var l = ParseLong(node, name);
+        if (l is >= int.MinValue and <= int.MaxValue) return (int)l;
+        throw new ArgumentException($"{name} is out of range");
+    }
+
+    /// <summary>Integer of any JSON backing type. A JsonValue created
+    /// from a C# int does NOT answer TryGetValue&lt;long&gt;/&lt;double&gt;,
+    /// so every numeric backing type is tried explicitly; window
+    /// handles above Int32 range survive as long/IntPtr.</summary>
+    internal static long ParseLong(JsonNode? node, string name)
+    {
         if (node is JsonValue v)
         {
             if (v.TryGetValue<bool>(out _))
                 throw new ArgumentException($"{name} must be an integer");
-            if (v.TryGetValue<long>(out var l))
-            {
-                if (l is >= int.MinValue and <= int.MaxValue) return (int)l;
-                throw new ArgumentException($"{name} is out of range");
-            }
+            if (v.TryGetValue<long>(out var l)) return l;
+            if (v.TryGetValue<int>(out var i)) return i;
             if (v.TryGetValue<double>(out var d))
             {
                 if (double.IsFinite(d) && d == Math.Truncate(d) &&
-                    d is >= int.MinValue and <= int.MaxValue)
-                    return (int)d;
+                    d is >= long.MinValue and <= long.MaxValue)
+                    return (long)d;
                 throw new ArgumentException($"{name} must be an integer");
             }
-            if (v.GetValueKind() == System.Text.Json.JsonValueKind.Number &&
-                double.TryParse(v.ToJsonString(), NumberStyles.Float,
-                    CultureInfo.InvariantCulture, out var nd))
+            if (v.GetValueKind() == System.Text.Json.JsonValueKind.Number)
             {
-                if (double.IsFinite(nd) && nd == Math.Truncate(nd) &&
-                    nd is >= int.MinValue and <= int.MaxValue)
-                    return (int)nd;
+                var text = v.ToJsonString();
+                if (long.TryParse(text, NumberStyles.Integer,
+                        CultureInfo.InvariantCulture, out var nl))
+                    return nl;
+                if (double.TryParse(text, NumberStyles.Float,
+                        CultureInfo.InvariantCulture, out var nd) &&
+                    double.IsFinite(nd) && nd == Math.Truncate(nd) &&
+                    nd is >= long.MinValue and <= long.MaxValue)
+                    return (long)nd;
                 throw new ArgumentException($"{name} must be an integer");
             }
             if (v.TryGetValue<string>(out var s))
             {
-                var text = s.Trim();
-                if (long.TryParse(text, NumberStyles.Integer,
-                        CultureInfo.InvariantCulture, out var sl) &&
-                    sl is >= int.MinValue and <= int.MaxValue)
-                    return (int)sl;
                 // pydantic accepts "1.0" for int? No: it rejects fractional
                 // strings; integral float strings are accepted by lax mode
                 // only via float parsing in some versions. Keep strict.
+                if (long.TryParse(s.Trim(), NumberStyles.Integer,
+                        CultureInfo.InvariantCulture, out var sl))
+                    return sl;
                 throw new ArgumentException($"{name} must be an integer");
             }
         }
         throw new ArgumentException($"{name} must be an integer");
     }
+
+    /// <summary>Window handle argument as IntPtr (nint).</summary>
+    internal static IntPtr ParseIntPtr(JsonNode? node, string name) =>
+        new(ParseLong(node, name));
 
     /// <summary>Exactly [x, y] ints, or the JSON string "[x,y]".</summary>
     public static (int X, int Y)? Loc(JsonObject a, string key = "loc")

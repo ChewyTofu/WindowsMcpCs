@@ -111,20 +111,6 @@ internal sealed class DesktopTools
         _ => node.ToJsonString(),
     };
 
-    private static long LongArg(JsonObject a, string key)
-    {
-        var node = Args.Node(a, key);
-        if (node is JsonValue value)
-        {
-            if (value.TryGetValue<long>(out var l)) return l;
-            if (value.TryGetValue<double>(out var d) && d == Math.Truncate(d))
-                return (long)d;
-            if (value.TryGetValue<string>(out var s) &&
-                long.TryParse(s.Trim(), out var parsed))
-                return parsed;
-        }
-        throw new ArgumentException($"{key} must be an integer");
-    }
 
     // ---- Click ----
 
@@ -1743,10 +1729,10 @@ internal sealed class DesktopTools
 
     public ToolResult Screenshot(JsonObject a)
     {
-        var windowHwnd = Has(a, "window_hwnd") ? LongArgSafe(a, "window_hwnd") : null;
+        var windowHwnd = Has(a, "window_hwnd") ? HwndArgSafe(a) : null;
         var windowTitle = Args.Str(a, "window_title");
         var processName = Args.Str(a, "process_name");
-        var pid = Has(a, "pid") ? LongArgSafe(a, "pid") : null;
+        var pid = Has(a, "pid") ? PidArgSafe(a) : null;
         var hasSelector = Has(a, "window_hwnd") ||
                           !string.IsNullOrEmpty(windowTitle) ||
                           !string.IsNullOrEmpty(processName) ||
@@ -1798,23 +1784,31 @@ internal sealed class DesktopTools
             includeUiDetails: false, savedPath);
     }
 
-    private static long? LongArgSafe(JsonObject a, string key)
+    // Sentinels keep the original error wording inside ScreenshotWindow:
+    // an unparseable selector reports 'must be an integer' there.
+    private static IntPtr? HwndArgSafe(JsonObject a)
     {
-        try { return LongArg(a, key); }
-        catch { return long.MinValue; }
+        try { return Args.ParseIntPtr(Args.Node(a, "window_hwnd"), "window_hwnd"); }
+        catch { return new IntPtr(long.MinValue); }
+    }
+
+    private static int? PidArgSafe(JsonObject a)
+    {
+        try { return Args.ParseInt(Args.Node(a, "pid"), "pid"); }
+        catch { return int.MinValue; }
     }
 
     private ToolResult ScreenshotWindow(
-        JsonObject a, long? windowHwnd, string? windowTitle,
-        string? processName, long? pid)
+        JsonObject a, IntPtr? windowHwnd, string? windowTitle,
+        string? processName, int? pid)
     {
         byte[] pngBytes;
         string metadata;
         try
         {
-            if (windowHwnd == long.MinValue)
+            if (windowHwnd == new IntPtr(long.MinValue))
                 throw new ArgumentException("window_hwnd must be an integer");
-            if (pid == long.MinValue)
+            if (pid == int.MinValue)
                 throw new ArgumentException("pid must be an integer");
             var restoreMinimized =
                 Args.BoolOr(a, "restore_minimized", false);

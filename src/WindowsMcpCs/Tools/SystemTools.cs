@@ -155,7 +155,7 @@ internal sealed class SystemTools(ServerConfig config, ControlState control)
                     shell = config.DefaultShell;
                 }
                 var session = _terminals.Start(shell, Args.Str(a, "cwd"),
-                    Args.Str(a, "name"), Args.BoolOr(a, "visible", false),
+                    Args.Str(a, "name"), Args.BoolOrNull(a, "visible"),
                     Args.Str(a, "window_mode") ?? "mirror");
                 return ToolResult.StructuredResult(
                     TerminalSessions.Status(session));
