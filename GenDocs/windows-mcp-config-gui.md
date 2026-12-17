@@ -10,8 +10,9 @@ Simple WinForms editor/generator for sections of a Windows-MCP `config.toml`.
 It edits the `[authorization]`, `[server]`, `[tools]`, `[control]`, and `[terminal]` sections.
 The code lives in `tools/WindowsMcpConfigGui/` in this repository.
 The server itself is in `src/WindowsMcpCs/`.
-The `HashId` hash tool itself has no GUI screen, and its write-command authorization rows are not in the tool table.
-Those rules are changed by editing the config file directly.
+The `HashId` hash tool itself has no GUI screen.
+Its write-command authorization row in the tool table shares the `FileSystem.write` rule.
+Read commands need no permission setting.
 The `[hash_id]` section is not edited by the GUI and is preserved as an unknown section on save.
 
 The Authorization tab sets modes and per-tool permissions.

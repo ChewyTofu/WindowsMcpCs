@@ -99,7 +99,8 @@ public static partial class AuthorizationModel
             ["Process"] = ["list", "kill"],
             ["Registry"] = ["get", "set", "delete", "list"],
             ["Terminal"] = ["start", "send", "read", "status", "list", "close"],
-            // C#-only HashId tool: one leaf per command.
+            // C#-only HashId tool: commands are modes for validation;
+            // write commands authorize as FileSystem.write (below).
             ["HashId"] =
             [
                 "update", "check", "new-id", "get", "define", "expand",
@@ -134,12 +135,20 @@ public static partial class AuthorizationModel
     public static readonly HashSet<(string, string)> GuiToolModes =
         [("App", "resize"), ("App", "switch")];
 
-    /// <summary>Command execution is one permission (see py).</summary>
-    public static readonly Dictionary<string, string> CommandRuleAliases =
+    /// <summary>Rule aliases: command execution is one permission
+    /// (Terminal.start/send follow PowerShell, see py), and HashId
+    /// write commands are file writes, so they follow the
+    /// FileSystem.write rule instead of a separate HashId.* leaf.
+    /// HashId read commands need no rule (gate exemption).</summary>
+    public static readonly Dictionary<string, string> RuleAliases =
         new(StringComparer.Ordinal)
         {
             ["Terminal.start"] = "PowerShell",
             ["Terminal.send"] = "PowerShell",
+            ["HashId.update"] = "FileSystem.write",
+            ["HashId.define"] = "FileSystem.write",
+            ["HashId.substitute"] = "FileSystem.write",
+            ["HashId.assign"] = "FileSystem.write",
         };
 
     public const string RequiredMode = "Default";
@@ -267,6 +276,11 @@ public static partial class AuthorizationModel
         if (tool == "ControlStatus")
             throw new ArgumentException(
                 $"{where} rule '{key}' is not allowed: ControlStatus is always allowed so desktop ownership can be inspected and released");
+        if (tool == "HashId")
+            throw new ArgumentException(
+                $"{where} rule '{key}' is not allowed: HashId write " +
+                "commands follow the FileSystem.write rule and read " +
+                "commands need no permission setting");
         if (tool == "Batch")
             throw new ArgumentException(
                 $"{where} rule '{key}' is not allowed: Batch itself is always allowed and every sub-call is authorized by its own rule; remove Batch with [tools] exclude to disable it entirely");
@@ -424,9 +438,10 @@ public static partial class AuthorizationModel
             return found;
         }
 
-        var alias = CommandRuleAliases.GetValueOrDefault(key);
+        var alias = RuleAliases.GetValueOrDefault(key);
         var candidates = Collect(alias ?? key);
-        if (alias != null && candidates.Count == 0)
+        if (alias != null && candidates.Count == 0 &&
+            tool == "Terminal")
             candidates = Collect(key); // legacy Terminal.start/send only
 
         if (candidates.Count == 0)

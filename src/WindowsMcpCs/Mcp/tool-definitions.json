@@ -1903,7 +1903,7 @@
  },
  {
   "name": "HashId",
-  "description": "Hash ID tool for agent documents. command: update|check|new-id|get|define|expand|substitute|assign. Example: {\"command\":\"get\",\"args\":[\"4d83f3\"]} returns the section body for that ID. registry_root defaults to [hash_id] registry_root in config.toml. Read commands (check/get/expand/new-id) need no permission setting; write commands follow HashId.<command> authorization rules.",
+  "description": "Hash ID tool for agent documents. command: update|check|new-id|get|define|expand|substitute|assign. Example: {\"command\":\"get\",\"args\":[\"4d83f3\"]} returns the section body for that ID. registry_root defaults to [hash_id] registry_root in config.toml. Read commands (check/get/expand/new-id) need no permission setting; write commands (update/define/substitute/assign) follow the FileSystem.write authorization rule, like other file writes.",
   "inputSchema": {
    "type": "object",
    "properties": {

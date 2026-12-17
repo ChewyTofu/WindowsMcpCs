@@ -350,9 +350,22 @@ public static class CoreTests
         Check("gate HashId read exempt",
             gate.Authorize("HashId",
                 new JsonObject { ["command"] = "get" }).Allowed);
-        Check("gate HashId write denied without rule",
+        Check("gate HashId write denied without FileSystem.write",
             !gate.Authorize("HashId",
                 new JsonObject { ["command"] = "update" }).Allowed);
+        var hashWriteConfig = AuthConfig(dir, "auth-hash.toml", """
+            "FileSystem.write" = "allow"
+            """);
+        var hashGate = new AuthorizationGate(hashWriteConfig);
+        Check("gate HashId write follows FileSystem.write",
+            hashGate.Authorize("HashId",
+                new JsonObject { ["command"] = "update" }).Allowed &&
+            hashGate.Authorize("HashId",
+                new JsonObject { ["command"] = "assign" }).Allowed);
+        Throws("auth HashId rule key rejected", () =>
+            AuthConfig(dir, "auth-hash-bad.toml", """
+                "HashId.update" = "allow"
+                """), "FileSystem.write");
         Check("gate ControlStatus always allowed",
             gate.Authorize("ControlStatus", new JsonObject()).Allowed);
         Check("gate Batch container allowed",

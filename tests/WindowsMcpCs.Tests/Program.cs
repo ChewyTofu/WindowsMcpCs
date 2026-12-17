@@ -66,8 +66,11 @@ try
         gate.Authorize("Terminal", new JsonObject { ["mode"] = "start" }).Allowed);
     Check("gate hashid read exempt",
         gate.Authorize("HashId", new JsonObject { ["command"] = "check" }).Allowed);
-    Check("gate hashid write needs rule",
+    Check("gate hashid write denied without FileSystem.write",
         !gate.Authorize("HashId", new JsonObject { ["command"] = "update" }).Allowed);
+    Check("leaf hashid write is filesystem write",
+        AuthorizationGate.LeafFor("HashId",
+            new JsonObject { ["command"] = "update" }) == "FileSystem.write");
     Check("leaf filesystem", AuthorizationGate.LeafFor("FileSystem",
         new JsonObject { ["mode"] = "write" }) == "FileSystem.write");
 

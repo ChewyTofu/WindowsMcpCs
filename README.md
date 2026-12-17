@@ -149,7 +149,8 @@ work the same way.
 The hash registry location comes from `[hash_id] registry_root` in the
 config or the `registry_root` call argument. Read commands
 (check/get/expand/new-id) need no permission setting; write commands
-follow `HashId.<command>` authorization rules.
+follow the `FileSystem.write` authorization rule.
+There is no separate `HashId.*` rule.
 
 ## Authorization
 

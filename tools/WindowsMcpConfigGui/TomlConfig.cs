@@ -1099,7 +1099,8 @@ internal static class SelfTest
                 {
                     "GUI control \u2014 App", "GUI control", "App launch",
                     "Observation", "Files",
-                    "Binary files", "Command execution", "System \u2014 Terminal",
+                    "Binary files", "HashId", "Command execution",
+                    "System \u2014 Terminal",
                     "System \u2014 Process", "System \u2014 Registry",
                     "System \u2014 Clipboard", "System \u2014 Other",
                 }))
@@ -1148,6 +1149,9 @@ internal static class SelfTest
         }
         if (KnownEntries.Canonical("Files download") != "FileSystem.read" ||
             KnownEntries.Canonical("Files upload") != "FileSystem.write" ||
+            KnownEntries.Canonical(
+                "HashId write (update/define/substitute/assign)") !=
+                "FileSystem.write" ||
             KnownEntries.All.Contains("Files download") ||
             KnownEntries.All.Contains("Files upload"))
             throw new InvalidOperationException("Binary files aliases must map to FileSystem rules only.");

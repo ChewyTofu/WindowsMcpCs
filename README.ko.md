@@ -147,7 +147,8 @@ element_enabled, focused_element)만 받으며, Click/Type의 `label`은
 해시 도구의 등록 파일 위치는 config의 `[hash_id] registry_root` 또는
 호출 인자 `registry_root`로 지정합니다. 읽기 명령
 (check/get/expand/new-id)은 권한 설정이 필요 없고, 쓰기 명령은
-`HashId.<명령>` 인가 규칙을 따릅니다.
+`FileSystem.write` 인가 규칙을 따릅니다.
+별도 `HashId.*` 규칙은 없습니다.
 
 ## 인가
 

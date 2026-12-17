@@ -75,8 +75,8 @@ upstream 반영, 도구·모드 추가, 권한·config 구조 변경 뒤에 전�
   사용자에게 보이는 콘솔 창 없이 숨김·분리 실행되면 시작을 거부하고, 허용은 config GUI나 config `[server] allow_background`로만 합니다.
   CLI·환경변수 우회는 없습니다.
 - 해시 도구 `HashId`는 별도 모듈(`src/HashId`)입니다.
-  해시 도구 자체의 화면은 GUI에 넣지 않으며, 쓰기 명령 인가 행도 GUI 도구 표에 없습니다.
-  읽기 명령은 권한 설정이 필요 없고, 쓰기 명령은 `HashId.<명령>` 인가 규칙을 따르며, 그 규칙은 config 파일을 직접 고쳐 바꿉니다.
+  해시 도구 자체의 화면은 GUI에 넣지 않습니다.
+  읽기 명령은 권한 설정이 필요 없고, 쓰기 명령은 `FileSystem.write` 인가 규칙을 따릅니다.
 - 새 config 기본값은 `streamable-http`, host `0.0.0.0`(따옴표 없음), 포트 8000, `Registry`·`Process` 제외, idle timeout 0.1초입니다.
   화면 조작권은 바깥 호출이 끝나는 즉시 해제되고, `Batch` 안에서는 단계 사이에 풀리지 않습니다.
 

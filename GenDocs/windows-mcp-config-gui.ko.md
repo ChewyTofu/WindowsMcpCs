@@ -9,8 +9,9 @@
 Windows-MCP `config.toml`의 `[authorization]`, `[server]`, `[tools]`, `[control]`, `[terminal]` 섹션을 편집하는 WinForms 도구입니다.
 코드는 이 저장소의 `tools/WindowsMcpConfigGui/`에 있습니다.
 서버 본체는 같은 저장소의 `src/WindowsMcpCs/`입니다.
-해시 도구 `HashId` 자체의 화면은 GUI에 넣지 않았고, 쓰기 명령 인가 행도 도구 표에 없습니다.
-그 규칙은 config 파일을 직접 고쳐 바꿉니다.
+해시 도구 `HashId` 자체의 화면은 GUI에 넣지 않았습니다.
+쓰기 명령 인가는 도구 표의 HashId 행이 `FileSystem.write` 규칙을 공유합니다.
+읽기 명령은 권한 설정이 필요 없습니다.
 `[hash_id]` 섹션은 GUI 편집 대상이 아니며, 저장할 때 알 수 없는 섹션으로 보존됩니다.
 
 Authorization 탭에서는 모드와 도구별 권한을 정합니다.

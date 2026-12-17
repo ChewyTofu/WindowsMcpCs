@@ -239,6 +239,13 @@ internal static class KnownEntries
         [
             "Files download", "Files upload",
         ]),
+        // HashId write commands are file writes: they share the
+        // FileSystem.write rule (no separate TOML key), like the
+        // binary /files aliases above. Read commands need no rule.
+        new("HashId",
+        [
+            "HashId write (update/define/substitute/assign)",
+        ]),
         // Command execution is one permission shown as ONE row:
         // PowerShell and Terminal.start/send run the same commands
         // and share the PowerShell rule (no separate TOML key).
@@ -274,6 +281,8 @@ internal static class KnownEntries
     {
         "Files download" => "FileSystem.read",
         "Files upload" => "FileSystem.write",
+        "HashId write (update/define/substitute/assign)" =>
+            "FileSystem.write",
         "PowerShell / Terminal.start/send" => "PowerShell",
         _ => entry,
     };
@@ -317,7 +326,7 @@ internal static class KnownEntries
         "ControlStatus", "Batch", "App", "DisplayInventory", "PowerShell", "Terminal", "FileSystem",
         "Snapshot", "Screenshot", "Click", "Type", "Scroll", "Move", "Shortcut",
         "Wait", "WaitFor", "Scrape", "MultiSelect", "MultiEdit", "Clipboard",
-        "Process", "Notification", "Registry",
+        "Process", "Notification", "Registry", "HashId",
     ];
 
     public static bool IsKnownTool(string name) =>

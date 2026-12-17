@@ -27,7 +27,8 @@
   It is split by module and folder into `Mcp/` (dispatcher, Batch, tool definitions), `Tools/` (tool implementations), `Authorization/` (config and authorization), `Desktop/` (Win32, screenshot, UIA), and `Files/` (`/files` transfer).
 - `src/HashId`: the hash tool module.
   Keep it a separate project so its code does not mix with the server.
-  The hash tool itself has no GUI screen, and its write-command authorization rows are not in the GUI tool table, so those rules are changed by editing the config file directly.
+  The hash tool itself has no GUI screen.
+  Write commands follow the `FileSystem.write` rule; read commands need no permission setting.
 - `tools/WindowsMcpConfigGui`: the config GUI.
   Do not put the hash tool in it.
 - `tests/WindowsMcpCs.Tests`: the test runner with no external packages.

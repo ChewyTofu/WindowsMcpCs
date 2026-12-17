@@ -75,8 +75,8 @@ This document does not copy those descriptions; it records only the behavior tha
   A hidden or detached launch without a console window visible to the user is refused at startup, and allowing it is done only through the config GUI or `[server] allow_background` in the config.
   There is no CLI or environment-variable bypass.
 - The `HashId` hash tool is a separate module (`src/HashId`).
-  The hash tool's own screen is not put in the GUI, and its write-command authorization rows are not in the GUI tool table either.
-  Read commands need no permission setting, write commands follow `HashId.<command>` authorization rules, and those rules are changed by editing the config file directly.
+  The hash tool's own screen is not put in the GUI.
+  Read commands need no permission setting; write commands follow the `FileSystem.write` authorization rule.
 - New config defaults are `streamable-http`, host `0.0.0.0` (without quotes), port 8000, `Registry` and `Process` excluded, and an idle timeout of 0.1 seconds.
   Desktop control is released as soon as the outer call ends, and inside a `Batch` it is not released between steps.
 

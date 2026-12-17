@@ -27,7 +27,8 @@ public sealed record AuthDecision(bool Allowed, bool NeedsControl,
 /// and while a prompt is open every other call except ControlStatus
 /// is denied immediately (AUTHORIZATION_PROMPT_OPEN). Without
 /// [authorization], desktop ownership follows the built-in direct-tool
-/// classification. HashId read commands need no rule (C# addition).
+/// classification. HashId read commands need no rule and write
+/// commands follow FileSystem.write (C# addition).
 /// </summary>
 public sealed class AuthorizationGate(ServerConfig config)
 {
@@ -53,6 +54,9 @@ public sealed class AuthorizationGate(ServerConfig config)
         var mode = AuthorizationModel.ToolModeOf(tool, args);
         if (tool is "Terminal" && mode is "start" or "send")
             return "PowerShell";
+        if (tool is "HashId" && mode is "update" or "define" or
+            "substitute" or "assign")
+            return "FileSystem.write";
         return mode != null ? $"{tool}.{mode}" : tool;
     }
 
