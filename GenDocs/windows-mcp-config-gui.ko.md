@@ -8,7 +8,10 @@
 
 Windows-MCP `config.toml`의 `[authorization]`, `[server]`, `[tools]`, `[control]`, `[terminal]` 섹션을 편집하는 WinForms 도구입니다.
 코드는 이 저장소의 `tools/WindowsMcpConfigGui/`에 있습니다.
-서버 본체는 같은 저장소의 `src/WindowsMcpCs/`이며, 해시 도구 `HashId`는 GUI에 넣지 않았습니다.
+서버 본체는 같은 저장소의 `src/WindowsMcpCs/`입니다.
+해시 도구 `HashId` 자체의 화면은 GUI에 넣지 않았고, 쓰기 명령 인가 행도 도구 표에 없습니다.
+그 규칙은 config 파일을 직접 고쳐 바꿉니다.
+`[hash_id]` 섹션은 GUI 편집 대상이 아니며, 저장할 때 알 수 없는 섹션으로 보존됩니다.
 
 Authorization 탭에서는 모드와 도구별 권한을 정합니다.
 
@@ -45,7 +48,7 @@ auth key는 기본으로 가려져 표시됩니다.
   **Set as active**를 눌러야 Save 때 `active_mode`로 기록됩니다.
   `Default` 모드는 필수이며 이름 변경·삭제할 수 없습니다.
   선택 중에는 이름 변경·삭제 버튼이 비활성화됩니다.
-  없는 config를 열면 안전 프리셋이 자동 추가되고 Save는 항상 기록합니다.
+  `Default` 모드가 없는 config를 열면 안전 프리셋이 자동 추가되고 Save는 항상 기록합니다.
   **New**로 만드는 새 config에는 안전 프리셋 `Default`가 포함됩니다.
   이를 `extends`하며 모든 `FileSystem.*` leaf와 명령 실행(터미널)을 `allow`로 추가한 활성 모드 `Development`도 포함됩니다.
   기존 config에 `Development`가 없으면 열 때 자동 추가하고 로그에 남기지만, 기존 활성 모드는 바꾸지 않습니다.

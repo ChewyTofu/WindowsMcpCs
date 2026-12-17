@@ -18,14 +18,16 @@
 
 ## Structure of this project
 
-- This repository replaces the Python Windows-MCP fork in C#.
-  The existing Python repository is still maintained, and the source of tool semantics is the Python fork's `src/windows_mcp/`.
+- This repository is the C# MCP server providing PC desktop tools and command execution.
+  The old Python Windows-MCP repository will be deleted, and this repository replaces it.
+  The source of tool semantics is this repository's tool definitions (`src/WindowsMcpCs/Mcp/tool-definitions.json`) and tests.
   Never invent modes, conditions, or return fields while reimplementing; compare against the original.
   For example, Terminal's `name` is the `session_id`, and WaitFor accepts only the five documented conditions.
 - `src/WindowsMcpCs`: the MCP server itself.
   It is split by module and folder into `Mcp/` (dispatcher, Batch, tool definitions), `Tools/` (tool implementations), `Authorization/` (config and authorization), `Desktop/` (Win32, screenshot, UIA), and `Files/` (`/files` transfer).
 - `src/HashId`: the hash tool module.
-  Keep it a separate project so its code does not mix with the server, and do not put it in the GUI.
+  Keep it a separate project so its code does not mix with the server.
+  The hash tool itself has no GUI screen, and its write-command authorization rows are not in the GUI tool table, so those rules are changed by editing the config file directly.
 - `tools/WindowsMcpConfigGui`: the config GUI.
   Do not put the hash tool in it.
 - `tests/WindowsMcpCs.Tests`: the test runner with no external packages.
@@ -40,7 +42,7 @@
 - Register a new Markdown document in both the README document list and `WindowsMcpCs.slnx`.
   In the solution, put it under the folder matching its real path (for example `/GenDocs/`).
   Only root documents go in `/Solution Items/`.
-- The source of tool descriptions and schemas is `src/WindowsMcpCs/Mcp/tool-definitions.json`, taken from the existing Python server's `tools/list`.
+- The source of tool descriptions and schemas is `src/WindowsMcpCs/Mcp/tool-definitions.json`.
   When changing a tool, rewrite its description with examples so it is usable with no prior knowledge.
 - Do not hardcode paths.
   Config path, port, and hash registry location come from arguments or config.
@@ -60,21 +62,22 @@
 ## Upstream commit procedure
 
 Handle upstream commits one at a time in chronological order, without skipping steps.
-Review first in the Python fork, then reflect the approved behavior here with the same semantics.
+Review the upstream diff, then implement the approved behavior here in C#.
 
 1. **Code review and report**: read the commit diff directly and report necessity, overlap or conflict risk with the fork structure, and expected effect.
    Do the security review in this step too.
    Check for malicious code, data exfiltration (network and file transfer), arbitrary execution (shell, process, dynamic code), privilege escalation (auth, ACL, tool exposure changes), and dependency changes (new packages, install scripts, binaries).
 2. **Approval**: wait until the user approves after the report.
    Do not attempt a cherry-pick before report and approval.
-3. **Apply**: apply only approved commits, one at a time, to the Python fork, and reflect the same behavior in this repository.
+3. **Apply**: implement only approved commits, one at a time, with the same behavior in this repository.
+  Do not cherry-pick.
 4. **Tests and compatibility**: for each commit, run the related tests and check that fork features (auth, `Batch`, `Terminal`, binary and bundled file transfer, window capture, console log, config GUI) are not broken.
    If applying or verifying after approval fails, stop there and report.
 5. **Record**: record applied or skipped, the reason, and test results in `GenDocs/upstream-log.ko.md` and the English `upstream-log.md`.
 
 ## Port verification
 
-After reflecting the Python original or changing tools, modes, authorization, or config structure, check the whole [port verification](GenDocs/port-verification.md) procedure.
+After reflecting an upstream change or changing tools, modes, authorization, or config structure, check the whole [port verification](GenDocs/port-verification.md) procedure.
 Do not judge success from related tests alone.
 
 ## Verification checklist

@@ -14,6 +14,6 @@
 - [ ] GUI가 바뀌면 GUI 문서와 셀프테스트 설명을 현재 동작과 맞췄습니다.
 - [ ] 도구·모드·권한·config 구조가 바뀌면 [포팅 검증](port-verification.ko.md) 절차를 전부 확인했습니다.
 - [ ] upstream 커밋을 반영하거나 건너뛰면 [upstream 반영 기록](upstream-log.ko.md)에 여부와 이유를 적었습니다.
-- [ ] 도구 의미가 Python 포크 원본과 다르면 원본 코드와 대조했고, 지어낸 모드·조건·반환 필드가 없습니다.
+- [ ] 도구 의미가 바뀌면 도구 정의와 테스트를 함께 갱신했고, 지어낸 모드·조건·반환 필드가 없습니다.
 - [ ] 실제 config의 auth key 값과 비밀값이 문서와 커밋에 없습니다.
 - [ ] 새 Markdown 문서는 `README.ko.md`·`README.md` 문서 목록 링크와 `WindowsMcpCs.slnx` 실제 폴더 등록을 함께 추가했습니다.

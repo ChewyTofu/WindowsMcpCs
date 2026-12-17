@@ -6,9 +6,9 @@
 
 > 대상: 에이전트용 문서입니다.
 
-이 문서는 에이전트의 기억이 없어도 이 C# 교체본의 구조가 깨졌는지 판단할 수 있게 하는 기준입니다.
-Python 포크 원본의 동작을 그대로 이어가는 것이 원칙이며, 새로 구현하면서 모드·조건·반환 필드를 지어내지 않습니다.
-원본 반영, 도구·모드 추가, 권한·config 구조 변경 뒤에 전부 확인합니다.
+이 문서는 에이전트의 기억이 없어도 이 서버의 구조가 깨졌는지 판단할 수 있게 하는 기준입니다.
+도구 의미의 원본은 이 저장소의 도구 정의와 테스트이며, 새로 구현하면서 모드·조건·반환 필드를 지어내지 않습니다.
+upstream 반영, 도구·모드 추가, 권한·config 구조 변경 뒤에 전부 확인합니다.
 하나라도 확인하지 못하면 통과로 보고하지 말고, 확인하지 못한 항목과 이유를 기록합니다.
 도구 인자와 호출 방법의 원본은 `tools/list`의 도구 설명과 `inputSchema`입니다.
 이 문서는 그 설명을 복사하지 않고, 깨지면 안 되는 동작과 확인 절차만 적습니다.
@@ -74,8 +74,9 @@ Python 포크 원본의 동작을 그대로 이어가는 것이 원칙이며, �
 - 백그라운드 실행은 기본값 `false`입니다.
   사용자에게 보이는 콘솔 창 없이 숨김·분리 실행되면 시작을 거부하고, 허용은 config GUI나 config `[server] allow_background`로만 합니다.
   CLI·환경변수 우회는 없습니다.
-- 해시 도구 `HashId`는 별도 모듈(`src/HashId`)이며 GUI에 넣지 않습니다.
-  읽기 명령은 권한 설정이 필요 없고, 쓰기 명령은 `HashId.<명령>` 인가 규칙을 따릅니다.
+- 해시 도구 `HashId`는 별도 모듈(`src/HashId`)입니다.
+  해시 도구 자체의 화면은 GUI에 넣지 않으며, 쓰기 명령 인가 행도 GUI 도구 표에 없습니다.
+  읽기 명령은 권한 설정이 필요 없고, 쓰기 명령은 `HashId.<명령>` 인가 규칙을 따르며, 그 규칙은 config 파일을 직접 고쳐 바꿉니다.
 - 새 config 기본값은 `streamable-http`, host `0.0.0.0`(따옴표 없음), 포트 8000, `Registry`·`Process` 제외, idle timeout 0.1초입니다.
   화면 조작권은 바깥 호출이 끝나는 즉시 해제되고, `Batch` 안에서는 단계 사이에 풀리지 않습니다.
 
@@ -91,15 +92,14 @@ dotnet run --project tests\WindowsMcpCs.Tests -c Release
 dotnet run --project tools\WindowsMcpConfigGui -c Release -- --self-test
 ```
 
-Python 원본 쪽 변경을 반영했으면 원본 저장소의 관련 테스트 결과와 대조합니다.
-예를 들어 Registry는 원본 `tests/test_registry.py`, Shortcut은 `tests/test_shortcut_keys.py`입니다.
+upstream 변경을 반영했으면 그 변경이 요구하는 동작을 테스트 러너 케이스로 추가해 확인합니다.
 
 ## 라이브 확인
 
 서버를 새 코드로 재시작한 뒤 확인합니다.
 
 - `tools/list`에 의도한 도구만 있고, 제외한 `Registry`·`Process`가 없는지 확인합니다.
-  `Batch`와 `Terminal`이 목록에 있는지도 확인합니다.
+  `Batch`, `Terminal`, `HashId`가 목록에 있는지도 확인합니다.
 - `Batch` 순서 실행, 첫 실패 중단, `expect` 불일치 중단, 전체 시간 제한 시 종료 보고를 확인합니다.
 - `Terminal` 세션의 `cd`·환경변수 유지, 기본 셸, `visible` 미러 창과 `window_mode="interactive"` 실제 셸 창, `close`를 확인합니다.
 - `Screenshot` schema에 창 선택 인자가 있는지 확인합니다.
@@ -114,7 +114,7 @@ Python 원본 쪽 변경을 반영했으면 원본 저장소의 관련 테스트
 
 ## 새 도구·모드 추가
 
-Python 원본이 새 도구나 기존 도구의 새 mode를 추가하면 다음을 함께 갱신합니다.
+새 도구나 기존 도구의 새 mode를 추가하면 다음을 함께 갱신합니다.
 
 - authorization leaf 목록과 `+control` 허용 여부
 - GUI 도구 표, 그룹, Default 프리셋, Server 탭 도구 체크박스

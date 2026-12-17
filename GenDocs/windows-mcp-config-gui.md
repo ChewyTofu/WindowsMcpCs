@@ -9,7 +9,10 @@
 Simple WinForms editor/generator for sections of a Windows-MCP `config.toml`.
 It edits the `[authorization]`, `[server]`, `[tools]`, `[control]`, and `[terminal]` sections.
 The code lives in `tools/WindowsMcpConfigGui/` in this repository.
-The server itself is in `src/WindowsMcpCs/`; the `HashId` hash tool is not in the GUI.
+The server itself is in `src/WindowsMcpCs/`.
+The `HashId` hash tool itself has no GUI screen, and its write-command authorization rows are not in the tool table.
+Those rules are changed by editing the config file directly.
+The `[hash_id]` section is not edited by the GUI and is preserved as an unknown section on save.
 
 The Authorization tab sets modes and per-tool permissions.
 
@@ -23,7 +26,7 @@ The auth key is masked by default.
 - Target: `net10.0-windows` (no NuGet packages).
   Dark theme; validation errors and status messages appear only in the bottom Log area.
 - **Open** opens the Windows file dialog and loads the selected config immediately.
-  Typing a path and pressing Enter also loads it if it eyists.
+  Typing a path and pressing Enter also loads it if it exists.
   **New** opens the Windows save dialog to choose the folder and filename for a fresh default authorization config.
   It writes the config atomically and loads it.
   Cancelling changes nothing.
