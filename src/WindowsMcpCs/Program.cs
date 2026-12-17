@@ -14,7 +14,7 @@ using WindowsMcpCs.Mcp;
 namespace WindowsMcpCs;
 
 /// <summary>
-/// windows-mcp CLI (py __main__.py): serve / install / uninstall / auth.
+/// windows-mcp-cs CLI (ported from py __main__.py): serve / install / uninstall / auth.
 /// serve merges CLI flags and environment over ~/.windows-mcp/config.toml
 /// over defaults, refuses unauthenticated non-loopback HTTP binds, and
 /// runs the stdio, SSE, or streamable-HTTP transport with the same
@@ -63,7 +63,7 @@ public static class Program
 
     private const string MainHelp =
         """
-        Usage: windows-mcp [OPTIONS] COMMAND [ARGS]...
+        Usage: windows-mcp-cs [OPTIONS] COMMAND [ARGS]...
 
           Windows-MCP: MCP server for Windows desktop automation.
 
@@ -72,8 +72,8 @@ public static class Program
 
         Commands:
           serve      Run the MCP server.
-          install    Install windows-mcp as a scheduled task that starts at login.
-          uninstall  Remove the windows-mcp scheduled task and stop the background server.
+          install    Install windows-mcp-cs as a scheduled task that starts at login.
+          uninstall  Remove the windows-mcp-cs scheduled task and stop the background server.
           auth       Generate an auth key (and optionally TLS certs) and save to ~/.windows-mcp/config.toml.
         """;
 
@@ -91,14 +91,14 @@ public static class Program
             if (LegacyServeFlags.Contains(flag))
             {
                 throw new UsageException(
-                    "`windows-mcp` is now a command group. Did you mean:\n" +
-                    $"    windows-mcp serve {string.Join(" ", args)}\n" +
+                    "`windows-mcp-cs` is now a command group. Did you mean:\n" +
+                    $"    windows-mcp-cs serve {string.Join(" ", args)}\n" +
                     "These flags belong on the `serve` subcommand. " +
-                    "See `windows-mcp serve --help`.",
-                    "Usage: windows-mcp [OPTIONS] COMMAND [ARGS]...");
+                    "See `windows-mcp-cs serve --help`.",
+                    "Usage: windows-mcp-cs [OPTIONS] COMMAND [ARGS]...");
             }
             throw new UsageException($"No such command '{command}'.",
-                "Usage: windows-mcp [OPTIONS] COMMAND [ARGS]...");
+                "Usage: windows-mcp-cs [OPTIONS] COMMAND [ARGS]...");
         }
         var rest = args[1..];
         return command switch
@@ -168,10 +168,10 @@ public static class Program
             {
                 if (name.StartsWith("--", StringComparison.Ordinal))
                     throw new UsageException($"No such option: {name}",
-                        $"Usage: windows-mcp {command} [OPTIONS]");
+                        $"Usage: windows-mcp-cs {command} [OPTIONS]");
                 throw new UsageException(
                     $"Got unexpected extra argument ({arg})",
-                    $"Usage: windows-mcp {command} [OPTIONS]");
+                    $"Usage: windows-mcp-cs {command} [OPTIONS]");
             }
             explicitNames.Add(spec.Name);
             if (spec.FlagPair != null)
@@ -181,7 +181,7 @@ public static class Program
                 if (inlineValue != null)
                     throw new UsageException(
                         $"Option '{name}' does not take a value.",
-                        $"Usage: windows-mcp {command} [OPTIONS]");
+                        $"Usage: windows-mcp-cs {command} [OPTIONS]");
                 values[spec.Name] =
                     spec.FlagPair != null && name == spec.FlagPair
                         ? "false"
@@ -194,7 +194,7 @@ public static class Program
                 if (i + 1 >= args.Length)
                     throw new UsageException(
                         $"Option '{name}' requires an argument.",
-                        $"Usage: windows-mcp {command} [OPTIONS]");
+                        $"Usage: windows-mcp-cs {command} [OPTIONS]");
                 value = args[++i];
             }
             ValidateOptionValue(command, spec, value);
@@ -213,7 +213,7 @@ public static class Program
     private static void ValidateOptionValue(string command,
         OptionSpec spec, string value)
     {
-        var usage = $"Usage: windows-mcp {command} [OPTIONS]";
+        var usage = $"Usage: windows-mcp-cs {command} [OPTIONS]";
         if (spec.Choices != null && !spec.Choices.Contains(value))
             throw new UsageException(
                 $"Invalid value for '{spec.Name}': '{value}' is not one of " +
@@ -259,7 +259,7 @@ public static class Program
 
     private const string ServeHelp =
         """
-        Usage: windows-mcp serve [OPTIONS]
+        Usage: windows-mcp-cs serve [OPTIONS]
 
         Options:
           --transport [stdio|sse|streamable-http]
@@ -267,7 +267,7 @@ public static class Program
           --host TEXT             Host to bind the SSE/Streamable HTTP server.  [default: localhost]
           --port INTEGER          Port to bind the SSE/Streamable HTTP server.  [default: 8000]
           --debug                 Enable debug mode to provide verbose logging for troubleshooting.  [default: False]
-          --config FILE           Path to windows-mcp config file (default: ~/.windows-mcp/config.toml).
+          --config FILE           Path to Windows-MCP config file (default: ~/.windows-mcp/config.toml).
           --auth-key TEXT         Bearer token required on all HTTP requests. Can also be set via WINDOWS_MCP_AUTH_KEY.
           --allow-insecure-remote
                                   Allow binding to non-loopback addresses without authentication (not recommended).  [default: False]
@@ -342,7 +342,7 @@ public static class Program
         catch (ArgumentException ex)
         {
             throw new UsageException($"Invalid value: {ex.Message}",
-                "Usage: windows-mcp serve [OPTIONS]");
+                "Usage: windows-mcp-cs serve [OPTIONS]");
         }
 
         _debug = options.Flag("--debug") || IsDebugEnv();
@@ -1375,9 +1375,9 @@ public static class Program
 
     private const string InstallHelp =
         """
-        Usage: windows-mcp install [OPTIONS]
+        Usage: windows-mcp-cs install [OPTIONS]
 
-          Install windows-mcp as a scheduled task that starts at login.
+          Install windows-mcp-cs as a scheduled task that starts at login.
 
         Options:
           --transport [sse|streamable-http]
@@ -1502,7 +1502,7 @@ public static class Program
             $"  Logs      : {Path.Combine(ServerConfig.ConfigDir(), "server.log")}");
         Console.WriteLine(
             "\nThe server will restart automatically at every login.");
-        Console.WriteLine("Run `windows-mcp uninstall` to remove it.");
+        Console.WriteLine("Run `windows-mcp-cs uninstall` to remove it.");
         return 0;
     }
 
@@ -1510,9 +1510,9 @@ public static class Program
     {
         ParseOptions("uninstall", args, [],
             """
-            Usage: windows-mcp uninstall [OPTIONS]
+            Usage: windows-mcp-cs uninstall [OPTIONS]
 
-              Remove the windows-mcp scheduled task and stop the background server.
+              Remove the windows-mcp-cs scheduled task and stop the background server.
 
             Options:
               --help  Show this message and exit.
@@ -1530,7 +1530,7 @@ public static class Program
             File.Delete(StartScriptPath());
             Console.WriteLine($"Removed {StartScriptPath()}");
         }
-        Console.WriteLine("windows-mcp will no longer start at login.");
+        Console.WriteLine("windows-mcp-cs will no longer start at login.");
         return 0;
     }
 
@@ -1538,7 +1538,7 @@ public static class Program
 
     private const string AuthHelp =
         """
-        Usage: windows-mcp auth [OPTIONS]
+        Usage: windows-mcp-cs auth [OPTIONS]
 
           Generate an auth key (and optionally TLS certs) and save to ~/.windows-mcp/config.toml.
 
@@ -1687,13 +1687,15 @@ public static class Program
         if (transport == "stdio")
         {
             EchoSection("Claude Desktop config (stdio)");
+            var exe = (Environment.ProcessPath ?? "windows-mcp-cs")
+                .Replace("\\", "\\\\");
             Console.WriteLine(
-                """
+                $$"""
                 {
                   "mcpServers": {
                     "windows-mcp": {
-                      "command": "uvx",
-                      "args": ["windows-mcp", "serve"]
+                      "command": "{{exe}}",
+                      "args": ["serve"]
                     }
                   }
                 }
@@ -1707,7 +1709,7 @@ public static class Program
         var sseUrl = $"{scheme}://{urlHost}:{port}/sse";
 
         EchoSection("Start the server");
-        Console.WriteLine("  windows-mcp serve");
+        Console.WriteLine("  windows-mcp-cs serve");
 
         if (transport == "sse")
         {
