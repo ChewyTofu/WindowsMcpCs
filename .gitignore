@@ -12,3 +12,22 @@ checkpoint.md
 TestResults/
 .tmp-*
 *.log
+
+# Secrets / credentials (never commit)
+.env
+.env.*
+!.env.example
+credentials.json
+credentials.toml
+credentials.yaml
+credentials.yml
+*.pem
+*.key
+*.pfx
+*.p12
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
+.windows-mcp/
+config.toml
