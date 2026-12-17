@@ -1,0 +1,18 @@
+# Line endings are fixed here so they do not depend on core.autocrlf.
+# Text files use LF in the repository and the working tree.
+* text=auto eol=lf
+
+# Windows batch scripts keep CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary files are never line-ending converted.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.jar binary
+*.zip binary
+*.exe binary
+*.dll binary
