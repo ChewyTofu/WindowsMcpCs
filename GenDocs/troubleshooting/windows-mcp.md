@@ -37,9 +37,11 @@ That is not a compile error.
 Stop the server and build again.
 Replacing and restarting the server is the user's step.
 
-## Terminal window focus and first-command contamination
+## Terminal window focus and command contamination
 
 Confirmed 2026-12-18: opening an interactive session stole the user's keyboard focus, and keys typed at that moment merged into the first command (`lecho`, `34543echo`; reproduced 1 in 10).
 The cause is that interactive commands are injected as key events into the real console input queue, shared with the physical keyboard.
-Interactive and mirror windows now open without activation so focus stays put, and the input queue is flushed before the first injection.
+Interactive and mirror windows now open without activation so focus stays put.
+Before every `send` injection the input queue is flushed and the current prompt line is cleared.
+Downside: input the person typed but had not submitted yet is deleted before the agent command runs.
 The fix does not apply to a running server until it is restarted.

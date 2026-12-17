@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Text;
 using System.Text.Json.Nodes;
 using WindowsMcpCs.Authorization;
 using WindowsMcpCs.Mcp;
@@ -227,6 +229,83 @@ try
         !interactiveSend.IsError &&
         interactiveSend.PlainText().Contains("INTERACTIVE_ALIVE"),
         interactiveSend.PlainText());
+
+    // Simulate the person typing "df" on the prompt without Enter,
+    // then send: every injection flushes queued keys and clears the
+    // prompt line first, so the command must not become "dfecho".
+    var shellPid = JsonNode.Parse(interactiveStart.PlainText())!["pid"]!
+        .GetValue<int>();
+    var typeScript = $$"""
+        $src = @'
+        using System;
+        using System.Runtime.InteropServices;
+        public static class Typer
+        {
+            [DllImport("kernel32.dll")] static extern bool FreeConsole();
+            [DllImport("kernel32.dll", SetLastError = true)]
+            static extern bool AttachConsole(uint pid);
+            [DllImport("kernel32.dll", CharSet = CharSet.Unicode,
+                SetLastError = true)]
+            static extern IntPtr CreateFileW(string name, uint access,
+                uint share, IntPtr sec, uint disp, uint flags, IntPtr tmpl);
+            [StructLayout(LayoutKind.Explicit)]
+            struct InputRecord
+            {
+                [FieldOffset(0)] public ushort EventType;
+                [FieldOffset(4)] public int KeyDown;
+                [FieldOffset(8)] public ushort Repeat;
+                [FieldOffset(10)] public ushort Vk;
+                [FieldOffset(12)] public ushort Scan;
+                [FieldOffset(14)] public char UnicodeChar;
+                [FieldOffset(16)] public uint Control;
+            }
+            [DllImport("kernel32.dll", SetLastError = true)]
+            static extern bool WriteConsoleInputW(IntPtr handle,
+                InputRecord[] records, uint len, out uint written);
+            public static int Run(int pid, string text)
+            {
+                FreeConsole();
+                if (!AttachConsole((uint)pid)) return 1;
+                var hin = CreateFileW("CONIN$", 0xC0000000, 3,
+                    IntPtr.Zero, 3, 0, IntPtr.Zero);
+                var records = new InputRecord[text.Length * 2];
+                var i = 0;
+                foreach (var ch in text)
+                    foreach (var down in new[] { true, false })
+                        records[i++] = new InputRecord
+                        {
+                            EventType = 1, KeyDown = down ? 1 : 0,
+                            Repeat = 1, UnicodeChar = ch,
+                        };
+                uint written;
+                return WriteConsoleInputW(hin, records,
+                    (uint)records.Length, out written) ? 0 : 2;
+            }
+        }
+        '@
+        Add-Type -TypeDefinition $src
+        exit [Typer]::Run({{shellPid}}, 'df')
+        """;
+    var typer = Process.Start(new ProcessStartInfo(
+        Path.Combine(Environment.GetEnvironmentVariable("SystemRoot")
+            ?? @"C:\Windows", "System32", "WindowsPowerShell", "v1.0",
+            "powershell.exe"),
+        "-NoProfile -EncodedCommand " + Convert.ToBase64String(
+            Encoding.Unicode.GetBytes(typeScript)))
+    { UseShellExecute = false, CreateNoWindow = true })!;
+    await typer.WaitForExitAsync();
+    await Task.Delay(800);
+    var cleanSend = await dispatcher.CallAsync("Terminal", new JsonObject
+    {
+        ["mode"] = "send", ["session_id"] = "cs-interactive-check",
+        ["command"] = "echo CLEAN_AFTER_TYPING", ["wait_seconds"] = 3.0,
+    });
+    Check("terminal interactive send clears typed input",
+        typer.ExitCode == 0 && !cleanSend.IsError &&
+        cleanSend.PlainText().Contains("CLEAN_AFTER_TYPING") &&
+        !cleanSend.PlainText().Contains("dfecho") &&
+        !cleanSend.PlainText().Contains("not recognized"),
+        $"typer={typer.ExitCode} " + cleanSend.PlainText());
     await dispatcher.CallAsync("Terminal", new JsonObject
     { ["mode"] = "close", ["session_id"] = "cs-interactive-check" });
 

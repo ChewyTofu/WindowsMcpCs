@@ -304,17 +304,17 @@ internal sealed class TerminalSessions
             [DllImport("kernel32.dll", SetLastError = true)]
             static extern bool FlushConsoleInputBuffer(IntPtr handle);
             static IntPtr hin, hout;
-            static bool flushed;
             static void Inject(string text)
             {
-                if (!flushed)
-                {
-                    // Drop anything typed into the fresh console before
-                    // the first agent command, so stray keys cannot
-                    // merge into that command's line.
-                    FlushConsoleInputBuffer(hin);
-                    flushed = true;
-                }
+                // Before every agent command: drop queued keys, then
+                // Esc clears anything already typed on the prompt line
+                // (flush alone cannot remove consumed line-edit input,
+                // e.g. a stray "df" turning echo into "dfecho"). This
+                // deliberately deletes input the person typed but had
+                // not submitted yet; that tradeoff keeps agent commands
+                // from merging with stray keys.
+                FlushConsoleInputBuffer(hin);
+                text = "\u001b" + text;
                 var records = new InputRecord[text.Length * 2];
                 var i = 0;
                 foreach (var ch in text)
@@ -326,7 +326,8 @@ internal sealed class TerminalSessions
                             EventType = 1,
                             KeyDown = down ? 1 : 0,
                             Repeat = 1,
-                            Vk = ch == '\r' ? (ushort)0x0D : (ushort)0,
+                            Vk = ch == '\r' ? (ushort)0x0D
+                                : ch == '\u001b' ? (ushort)0x1B : (ushort)0,
                             UnicodeChar = ch,
                         };
                     }
