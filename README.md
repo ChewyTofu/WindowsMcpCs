@@ -120,6 +120,17 @@ The combination of the running server and the real token is outside that
 verified scope; checking it requires the user to set the real token in the
 environment variable.
 
+A fresh-clone build was verified on 2026-12-18 by cloning the local
+repository into a temporary folder.
+The clone had no `bin`, `obj`, or executable files, and both the solution
+build from the run section above and the client build from this section
+succeeded, producing the executables at the documented paths.
+In the same clone, all 404 test-runner tests passed, the config GUI
+self-test succeeded, and the clone's git working tree stayed clean after
+the builds.
+A tokenless client `list-tools` was rejected by the running local server
+with HTTP 401.
+
 ## Why it changed
 
 The existing structure could only enable or exclude whole tools.
