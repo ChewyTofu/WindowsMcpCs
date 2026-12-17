@@ -8,7 +8,7 @@
 
 A C# MCP server providing PC desktop tools and command execution.
 The old Python Windows-MCP repository will be deleted, and this repository replaces it.
-It reads the existing `~/.windows-mcp/config.toml`, so transport, host, port, auth key, tool excludes, and authorization modes carry over unchanged.
+It reads the existing `%USERPROFILE%\.windows-mcp\config.toml`, so transport, host, port, auth key, tool excludes, and authorization modes carry over unchanged.
 For the connection setup, refer to [local-connection-log.md](https://github.com/ChewyTofu/muse-local-setup-log/blob/main/GenDocs/local-connection-log.md).
 This document does not repeat that procedure.
 Per-tool arguments and calling conventions are not copied into this document.
@@ -87,10 +87,8 @@ So the following was changed:
 - **Per-call authorization**: each tool and tool mode gets `allow`, `allow+control`, `ask`, `ask+control`, or `deny`.
   `+control` is only for GUI manipulation tools and also requires desktop ownership, including the blue indicator and user takeover.
 - **Modes and inheritance**: modes represent situations and inherit through `extends`.
-  Modal tools use `Tool.mode` leaf rules only, and a call with no rule anywhere in the inheritance chain is denied.
-  A `Default` mode is mandatory and cannot be deleted.
-  A fresh config contains the safe `Default` preset and an active `Development` mode extending it, with every `FileSystem.*` leaf and command execution allowed.
-  The detailed config-model decisions are in the [config GUI document](GenDocs/windows-mcp-config-gui.md).
+  A call with no rule anywhere in the inheritance chain is denied.
+  The source for the config model, including leaf rules and presets, is the [config GUI document](GenDocs/windows-mcp-config-gui.md).
 - **Per-tool timing and approval prompt**: delay, approval timeout, and timeout behavior are set per tool.
   The defaults are 0 seconds delay, 20 seconds approval timeout, and deny on timeout.
   An `ask` prompt shows the tool, mode, matched rule, and argument summary; execution requires pressing Allow, and closing the prompt denies.
@@ -103,48 +101,23 @@ So the following was changed:
   The download request body is `{"paths": [...]}` JSON, and upload manifest paths must not repeat.
 - **Batch execution `Batch`**: several tool calls run in order in one request and return one combined result.
   Every sub-call goes through the same authorization, delay, and desktop-control checks as a separate call.
-  `Batch` itself is always allowed and takes no rule; put it in `[tools] exclude` to disable it.
-  Text results have no size cap by default, and a cap applies only when the caller passes one.
 - **Persistent terminal sessions `Terminal`**: a cmd/PowerShell process stays alive inside the server, so `cd`, environment variables, and long-running programs survive into later calls.
-  When no shell is named, the config value `[terminal] default_shell` (default `cmd`) applies, and changing it in the config GUI's Server tab takes effect from the next session without a restart.
-  The cmd window opened with `visible=true` is chosen by `window_mode`.
-  `mirror` (default) is a one-way display window; `interactive` opens the shell's own real console window (the actual cmd.exe/PowerShell UI) so the person types into the same shell and agent commands run in that window too, with output and errors in the window and the session buffer alike.
-  Closing an interactive window ends the shell; closing a mirror window only stops watching.
+  The `visible=true` window is either `mirror` (default), a one-way display, or `interactive`, the shell's real console window that the person can type into directly.
   Command execution is one permission, so `Terminal.start` and `Terminal.send` have no rule of their own and follow the `PowerShell` rule.
-  Both run the same commands under the same account, so separate rules would let a deny on one be bypassed through the other.
 - **Occluded-window capture `Screenshot`**: a named window is captured even while other windows cover it.
   A minimized window is never silently restored without an explicit request, and authorization follows the existing `Screenshot` rule.
 - **Desktop-control auto-release**: ownership ends as soon as the outer call ends.
   Inside a `Batch` it is held across the steps and released when the `Batch` call ends.
   The only user takeover is `Ctrl+Alt+Shift+Backspace`; mouse movement does not release it.
-  Fixed sleeps inside the GUI tools are also gone.
-  The screen is looked at again after a click before judging, so a fixed wait would only duplicate that.
-  The 2026-12-17 live check confirmed the new tool descriptions, `Batch`, and release as soon as the outer call ends.
-  The `Terminal` visible window was also checked live the same day.
-  `mirror` shows commands, output, and errors one-way in a cmd window, while `interactive` opens the real cmd.exe window so the person can type directly, with agent commands and errors appearing in both the window and the session buffer.
-  Running `whoami` in the session confirmed it runs as the restricted `muse` account.
-  Even when the start folder is `C:\Windows\System32`, that account has read and execute only: creating a file was denied, and it has no permission to modify or delete existing system files.
 - **Console logs**: tool calls, Batch steps, Terminal sessions, and file transfers are logged to the server console.
   Secret values are redacted.
 
 ## Tools
 
-All existing tools (ControlStatus, Batch, App, DisplayInventory,
-PowerShell, FileSystem, Snapshot, Screenshot, Click, Type, Scroll, Move,
-Shortcut, Wait, WaitFor, Scrape, MultiSelect, MultiEdit, Clipboard,
-Notification, Terminal, Process, Registry) plus the hash tool `HashId`
-as a separate module (`src/HashId`). Process/Registry disappear from the list when put in `[tools] exclude` in the config; un-excluding them works.
+All existing tools (desktop view and control, command execution, files, clipboard, and more) plus the hash tool `HashId` as a separate module (`src/HashId`).
+Process/Registry disappear from the list when put in `[tools] exclude` in the config; un-excluding them works.
 The hash tool itself has no GUI screen.
-
-The source of tool semantics, defaults, return wording, and error codes is this repository's tool definitions and tests: Terminal's `name` is the `session_id`,
-WaitFor accepts only the five documented conditions (text_exists,
-active_window, element_exists, element_enabled, focused_element),
-Click/Type `label` is the integer id from the last Snapshot, and
-Snapshot/Screenshot `region` is `[left, top, right, bottom]` with
-`display` as an index array. Batch `expect`/truncation/timeout
-termination reports, FileSystem line-based reads and Desktop-relative
-paths, and Scrape SSRF blocking with the untrusted-content fence also
-work the same way.
+The source for the tool list and for tool semantics, defaults, return wording, and error codes is the tool descriptions the server returns from `tools/list`, together with this repository's tool definitions and tests.
 
 The hash registry location comes from `[hash_id] registry_root` in the
 config or the `registry_root` call argument. Read commands
@@ -154,23 +127,13 @@ There is no separate `HashId.*` rule.
 
 ## Authorization
 
-The authorization model is: leaf keys (e.g. `FileSystem.write`),
-`allow`/`allow+control`/`ask`/`ask+control`/`deny`, no rule means deny,
-parent rules expand to leaves, and per-rule `delay_seconds`/
-`approval_timeout_seconds`/`on_timeout` are supported.
-`Terminal.start/send` follow the `PowerShell` rule when present, and
-every Batch step is authorized individually. While an `ask` approval
-dialog is open, every call except ControlStatus is refused; the dialog
-shows masked arguments and Enter does not approve. The authorization
-config is re-read on every call and fails closed when the file
-disappears or breaks.
+Each tool and tool mode gets one of `allow`/`allow+control`/`ask`/`ask+control`/`deny`, and no rule means deny.
+`Terminal.start/send` follow the `PowerShell` rule, and every Batch step is authorized individually.
+While an `ask` approval dialog is open, every call except ControlStatus is refused; the dialog shows masked arguments and Enter does not approve.
+The authorization config is re-read on every call and fails closed when the file disappears or breaks.
+The source for the config model, including leaf rules, inheritance, presets, and final-value resolution, is the [config GUI document](GenDocs/windows-mcp-config-gui.md).
 
-Desktop-control ownership is: the state machine
-(disabled/unavailable/user/ready/ai/takeover_pending), consent
-countdown (10 s by default), physical-input suppression with
-Ctrl+Alt+Shift+Backspace takeover, the input ledger, overlay
-indication, ownership held across a Batch, and the `[control]` settings
-(enabled/idle_timeout_seconds/consent_countdown_seconds).
+Desktop-control ownership goes through a consent countdown (10 s by default) with an overlay indication, is held across a `Batch`, and is taken back by the user with Ctrl+Alt+Shift+Backspace.
 
 ## Creating the config file with the GUI
 
@@ -188,7 +151,6 @@ Pick a mode on the left and check each tool's permission and final value in the 
 
 ## Known limitations
 
-- The config GUI lives in this solution at `tools/WindowsMcpConfigGui`.
 - Overlay/capture-flash rendering is simple.
 - The Firefox IA2 DOM fallback is not reproduced; Chromium DOM and the
   UIA tree are provided.

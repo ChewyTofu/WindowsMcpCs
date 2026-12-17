@@ -6,8 +6,7 @@
 
 > Audience: this document is for users.
 
-Simple WinForms editor/generator for sections of a Windows-MCP `config.toml`.
-It edits the `[authorization]`, `[server]`, `[tools]`, `[control]`, and `[terminal]` sections.
+WinForms tool for editing the `[authorization]`, `[server]`, `[tools]`, `[control]`, and `[terminal]` sections of a Windows-MCP `config.toml`.
 The code lives in `tools/WindowsMcpConfigGui/` in this repository.
 The server itself is in `src/WindowsMcpCs/`.
 The `HashId` hash tool itself has no GUI screen.

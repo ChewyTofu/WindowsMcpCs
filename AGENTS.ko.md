@@ -22,7 +22,6 @@
   Python으로 만든 옛 Windows-MCP 저장소는 삭제될 예정이며, 이 저장소가 그 자리를 대체합니다.
   도구 의미의 원본은 이 저장소의 도구 정의(`src/WindowsMcpCs/Mcp/tool-definitions.json`)와 테스트입니다.
   새로 구현하면서 모드·조건·반환 필드를 지어내지 말고 도구 정의와 테스트를 함께 갱신합니다.
-  예를 들어 Terminal `name`이 곧 `session_id`이고, WaitFor 조건은 문서화된 다섯 개만 받습니다.
 - `src/WindowsMcpCs`: MCP 서버 본체입니다.
   `Mcp/`(디스패처·Batch·도구 정의), `Tools/`(도구 구현), `Authorization/`(config·인가), `Desktop/`(Win32·스크린샷·UIA), `Files/`(`/files` 전송)로 모듈과 폴더를 나눕니다.
 - `src/HashId`: 해시 도구 모듈입니다.
@@ -33,11 +32,7 @@
 - `tests/WindowsMcpCs.Tests`: 외부 패키지 없는 테스트 러너입니다.
 - 사용자 문서는 루트 `README.ko.md`가 원본이고 `README.md`가 영어판입니다.
 - 생성·주제 문서는 `GenDocs/`에 두고, 문제 해결 문서는 `GenDocs/troubleshooting/`에 둡니다.
-- GUI 문서는 `GenDocs/windows-mcp-config-gui.ko.md`와 `windows-mcp-config-gui.md`에 둡니다.
-- 포팅 검증 절차는 `GenDocs/port-verification.ko.md`와 `port-verification.md`에 둡니다.
-- upstream 반영 기록은 `GenDocs/upstream-log.ko.md`와 `upstream-log.md`에 둡니다.
-- 확인된 문제의 원인과 우회는 `GenDocs/troubleshooting/windows-mcp.ko.md`와 `windows-mcp.md`에 둡니다.
-- 이 저장소 고유의 커밋 전 확인 항목은 `GenDocs/verification-checklist.ko.md`와 `verification-checklist.md`에 둡니다.
+- 문서 목록의 원본은 [README 문서 목록](README.ko.md#문서-목록)이며, 여기에 다시 나열하지 않습니다.
 - 문서와 프로젝트 등록은 `WindowsMcpCs.slnx`입니다.
 - 새 Markdown 문서는 README 문서 목록과 `WindowsMcpCs.slnx`에 함께 등록합니다.
   솔루션에서는 실제 경로와 같은 폴더(예: `/GenDocs/`)에 둡니다.
@@ -87,7 +82,7 @@ upstream 반영, 도구·모드 추가, 권한·config 구조 변경 뒤에는 [
 
 ## 미결
 
-- `C:\Users\Muse\.windows-mcp\config.toml`을 제한 계정 `muse`에게 읽기 전용으로 만들지는 사용자가 아직 결정하지 않았습니다.
+- 실제 config인 `C:\Users\Muse\.windows-mcp\config.toml`(제한 계정 `muse`의 `%USERPROFILE%` 아래)을 그 계정에게 읽기 전용으로 만들지는 사용자가 아직 결정하지 않았습니다.
   현재는 상속된 FullControl이 있어 `muse`가 이 파일을 고칠 수 있습니다.
   결정 전에는 임의로 ACL을 바꾸지 않고, 검증 문서의 읽기 전용 항목을 통과로 보고하지 않습니다.
 - config에 `[hash_id] registry_root`를 넣을지는 아직 결정하지 않았습니다.

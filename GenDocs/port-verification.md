@@ -21,11 +21,10 @@ This document does not copy those descriptions; it records only the behavior tha
   For the same leaf, a child mode overrides its parent mode; otherwise the `extends` chain is inherited.
   If no rule exists anywhere in the inheritance chain, the call is denied.
 - The `Default` mode is mandatory and cannot be deleted or renamed.
-  A new config's active mode is `Development`, which extends `Default`.
-  `Development` adds every `FileSystem.*` leaf and command execution (`PowerShell`) as `allow`.
+  The source for the preset composition is the permission model in the [config GUI document](windows-mcp-config-gui.md).
   If the real config differs from the preset, treat it as user intent, preserve it, and do not revert it arbitrarily.
 - Actions are only `allow`, `allow+control`, `ask`, `ask+control`, and `deny`.
-  `+control` is allowed only for `Click`, `Type`, `Scroll`, `Move`, `Shortcut`, `MultiSelect`, `MultiEdit`, `App.resize`, and `App.switch`.
+  `+control` is allowed only for the GUI-control leaves enumerated in the [config GUI document](windows-mcp-config-gui.md).
 - `ask` runs only after the Allow button is pressed.
   Closing the approval prompt or hitting the timeout default denies the call.
   While an approval prompt is open, other calls except `ControlStatus` are denied immediately.
@@ -58,7 +57,7 @@ This document does not copy those descriptions; it records only the behavior tha
   Closing an interactive window ends the shell; closing a mirror window only stops watching.
 - `/files` GET follows the `FileSystem.read` permission and PUT follows `FileSystem.write`.
   Overwrite is refused unless explicit, a SHA-256 mismatch fails, and a missing parent folder is not created.
-  Bundle transfer through `POST /files/batch/download` and `POST /files/batch/upload` exchanges 1 to 200 files as bytes following a single manifest line.
+  Bundle transfer covers 1 to 200 files; the source for the calling form is the [README](../README.md).
   Each file goes through an authorization check, upload manifest paths must not be duplicated, and destination files are replaced only after everything is verified.
 - The `Screenshot` window selector arguments `window_hwnd`, `window_title`, `process_name`, `pid`, and `restore_minimized` remain in the schema.
   A minimized window is not silently restored without an explicit request.
@@ -67,7 +66,7 @@ This document does not copy those descriptions; it records only the behavior tha
   Secret values are redacted.
   Color is on only when stderr is a terminal; `NO_COLOR` or `TERM=dumb` turns it off, and `FORCE_COLOR` forces it on.
   `Batch` and `/files` bundles are shown with a box border, a bundle ID, and step numbers.
-- The GUI authorization tab groups are `GUI control — App` (`App.resize`, `App.switch` only), `GUI control`, `App launch` (`App.launch`, `App.launch_executable`), `Observation`, `Files`, `Binary files`, `Command execution`, `System — Terminal`, `System — Process`, `System — Registry`, `System — Clipboard`, and `System — Other`.
+- The source for the GUI authorization tab group composition is the [config GUI document](windows-mcp-config-gui.md).
   Command execution is the single `PowerShell / Terminal.start/send` row, there is no `Batch` row, and the `ControlStatus` row is read-only.
 - GUI saving preserves unknown sections, keys, and the auth key, backs up the existing file, and then replaces it atomically.
   It does not rewrite the real config wholesale; it changes only the keys it was told to change.
@@ -77,7 +76,9 @@ This document does not copy those descriptions; it records only the behavior tha
 - The `HashId` hash tool is a separate module (`src/HashId`).
   The hash tool's own screen is not put in the GUI.
   Read commands need no permission setting; write commands follow the `FileSystem.write` authorization rule.
-- New config defaults are `streamable-http`, host `0.0.0.0` (without quotes), port 8000, `Registry` and `Process` excluded, and an idle timeout of 0.1 seconds.
+- The source for new config defaults is the server settings in the [config GUI document](windows-mcp-config-gui.md).
+- Desktop-control ownership goes through the state machine (disabled/unavailable/user/ready/ai/takeover_pending), the consent countdown (10 s by default), physical-input suppression with Ctrl+Alt+Shift+Backspace takeover, the input ledger, and overlay indication.
+  The `[control]` settings are enabled/idle_timeout_seconds/consent_countdown_seconds.
   Desktop control is released as soon as the outer call ends, and inside a `Batch` it is not released between steps.
 
 ## Tests

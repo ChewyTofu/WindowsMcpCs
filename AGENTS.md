@@ -22,7 +22,6 @@
   The old Python Windows-MCP repository will be deleted, and this repository replaces it.
   The source of tool semantics is this repository's tool definitions (`src/WindowsMcpCs/Mcp/tool-definitions.json`) and tests.
   Never invent modes, conditions, or return fields while reimplementing; compare against the original.
-  For example, Terminal's `name` is the `session_id`, and WaitFor accepts only the five documented conditions.
 - `src/WindowsMcpCs`: the MCP server itself.
   It is split by module and folder into `Mcp/` (dispatcher, Batch, tool definitions), `Tools/` (tool implementations), `Authorization/` (config and authorization), `Desktop/` (Win32, screenshot, UIA), and `Files/` (`/files` transfer).
 - `src/HashId`: the hash tool module.
@@ -30,15 +29,10 @@
   The hash tool itself has no GUI screen.
   Write commands follow the `FileSystem.write` rule; read commands need no permission setting.
 - `tools/WindowsMcpConfigGui`: the config GUI.
-  Do not put the hash tool in it.
 - `tests/WindowsMcpCs.Tests`: the test runner with no external packages.
 - The user document original is the root `README.ko.md`; `README.md` is the English edition.
 - Generated and topic documents go in `GenDocs/`; troubleshooting documents go in `GenDocs/troubleshooting/`.
-- GUI documents are `GenDocs/windows-mcp-config-gui.ko.md` and `windows-mcp-config-gui.md`.
-- Port verification procedure is in `GenDocs/port-verification.ko.md` and `port-verification.md`.
-- The upstream log is `GenDocs/upstream-log.ko.md` and `upstream-log.md`.
-- Confirmed problems and workarounds are in `GenDocs/troubleshooting/windows-mcp.ko.md` and `windows-mcp.md`.
-- This repository's pre-commit checks are in `GenDocs/verification-checklist.ko.md` and `verification-checklist.md`.
+- The source for the document list is the [README document list](README.md#document-list); it is not repeated here.
 - Documents and projects are registered in `WindowsMcpCs.slnx`.
 - Register a new Markdown document in both the README document list and `WindowsMcpCs.slnx`.
   In the solution, put it under the folder matching its real path (for example `/GenDocs/`).
@@ -88,7 +82,7 @@ The items live only in that document; do not duplicate them here.
 
 ## Open items
 
-- Whether to make `C:\Users\Muse\.windows-mcp\config.toml` read-only for the restricted `muse` account is still undecided.
+- Whether to make the real config, `C:\Users\Muse\.windows-mcp\config.toml` (under the restricted `muse` account's `%USERPROFILE%`), read-only for that account is still undecided.
   It currently has inherited FullControl, so `muse` can edit the file.
   Before a decision, do not change the ACL arbitrarily and do not report the verification document's read-only item as passing.
 - Whether to put `[hash_id] registry_root` in the config is still undecided.

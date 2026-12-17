@@ -8,7 +8,7 @@
 
 PC 데스크톱 도구와 명령 실행을 제공하는 C# MCP 서버입니다.
 Python으로 만든 옛 Windows-MCP 저장소는 삭제될 예정이며, 이 저장소가 그 자리를 대체합니다.
-기존 `~/.windows-mcp/config.toml`을 그대로 읽으므로 전송 방식, 호스트, 포트, 인증 키, 도구 제외, 인가 모드가 유지됩니다.
+기존 `%USERPROFILE%\.windows-mcp\config.toml`을 그대로 읽으므로 전송 방식, 호스트, 포트, 인증 키, 도구 제외, 인가 모드가 유지됩니다.
 연결 과정은 [local-connection-log.ko.md](https://github.com/ChewyTofu/muse-local-setup-log/blob/main/GenDocs/local-connection-log.ko.md)를 참고하세요.
 이 문서는 그 과정을 반복하지 않습니다.
 도구별 인자와 호출 방법은 이 문서에 복사하지 않습니다.
@@ -87,10 +87,8 @@ HTTP 엔드포인트는 `/mcp`(Streamable HTTP/SSE JSON-RPC)와
 - **호출별 권한**: 도구와 도구 모드마다 `allow`, `allow+control`, `ask`, `ask+control`, `deny`를 정합니다.
   `+control`은 GUI 조작 도구에만 쓰며, 파란 표시와 사용자 되찾기를 포함한 화면 조작권까지 요구합니다.
 - **모드와 상속**: 상황별 모드를 만들고 `extends`로 상속합니다.
-  모드 있는 도구는 `도구.모드` leaf 규칙만 쓰며, 상속 체인 어디에도 규칙이 없으면 거부됩니다.
-  `Default` 모드는 반드시 존재하며 삭제할 수 없습니다.
-  새 config에는 안전 프리셋 `Default`와, 이를 상속해 모든 `FileSystem.*` leaf와 명령 실행을 `allow`로 추가한 활성 모드 `Development`가 들어 있습니다.
-  config 모델의 자세한 판단은 [config GUI 문서](GenDocs/windows-mcp-config-gui.ko.md)에 있습니다.
+  상속 체인 어디에도 규칙이 없으면 거부됩니다.
+  leaf 규칙과 프리셋을 포함한 config 모델의 원본은 [config GUI 문서](GenDocs/windows-mcp-config-gui.ko.md)입니다.
 - **도구별 타이밍과 승인 창**: 지연, 승인 대기 시간, 시간 초과 시 처리를 도구마다 정합니다.
   기본값은 지연 0초, 승인 시간 20초, 시간 초과 시 거부입니다.
   `ask`는 도구, 모드, 적용 규칙, 인자 요약을 보여주며, Allow를 눌러야 실행되고 창을 닫으면 거부됩니다.
@@ -103,46 +101,23 @@ HTTP 엔드포인트는 `/mcp`(Streamable HTTP/SSE JSON-RPC)와
   다운로드 요청 본문은 `{"paths": [...]}` JSON이고, 업로드 manifest의 경로는 중복될 수 없습니다.
 - **묶음 실행 `Batch`**: 여러 도구 호출을 한 요청으로 순서대로 실행하고 결과 묶음을 한 번에 반환합니다.
   각 하위 호출은 따로 보낸 것과 똑같이 권한, 지연, 화면 조작권 검사를 거칩니다.
-  `Batch` 자체는 항상 허용되며 규칙을 정할 수 없고, 끄려면 `[tools] exclude`에 넣습니다.
-  텍스트 결과에는 기본 크기 제한이 없으며, 제한은 호출자가 인자로 정할 때만 적용됩니다.
 - **지속 터미널 세션 `Terminal`**: cmd/PowerShell 프로세스를 서버 안에 계속 살려 두어 `cd`와 환경변수, 오래 실행되는 프로그램이 다음 호출까지 유지됩니다.
-  셸을 지정하지 않으면 config의 `[terminal] default_shell` 값(기본값 `cmd`)을 쓰며, 설정 GUI의 Server 탭에서 바꾸면 다음 세션부터 재시작 없이 적용됩니다.
-  `visible=true`로 여는 cmd 창은 `window_mode`로 고릅니다.
-  `mirror`(기본값)는 한 방향 표시 창이고, `interactive`는 셸 자체의 실제 콘솔 창(cmd.exe/PowerShell UI)을 열어 사람이 같은 셸에 명령을 칠 수 있으며 에이전트 명령도 그 창에서 실행돼 출력·에러가 창과 세션 버퍼 양쪽에 뜹니다.
-  interactive 창을 닫으면 셸이 끝나고, mirror 창을 닫으면 보기만 멈춥니다.
+  `visible=true` 창은 한 방향 표시인 `mirror`(기본값)와 사람이 같은 셸에 직접 칠 수 있는 실제 콘솔 창 `interactive` 중 고릅니다.
   명령 실행은 하나의 권한이라 `Terminal.start`와 `Terminal.send`는 별도 규칙 없이 `PowerShell` 규칙을 따릅니다.
-  둘 다 같은 명령을 같은 계정으로 실행하므로, 구분하면 한쪽 deny를 다른 쪽으로 우회할 수 있기 때문입니다.
 - **가려진 창 캡처 `Screenshot`**: 지정한 창만 다른 창에 가려져 있어도 캡처합니다.
   최소화된 창은 명시 없이는 조용히 복원하지 않으며, 권한은 기존 `Screenshot` 규칙을 따릅니다.
 - **화면 조작권 자동 해제**: 바깥 호출이 끝나는 즉시 조작권이 사라집니다.
   `Batch` 안에서는 단계 사이에 풀리지 않고 `Batch` 호출이 끝날 때 해제됩니다.
   사용자가 되찾는 방법은 `Ctrl+Alt+Shift+Backspace`뿐이며, 마우스 이동으로는 풀리지 않습니다.
-  GUI 도구 내부의 고정 sleep도 없앴습니다.
-  클릭 뒤 화면을 다시 보고 판단하므로 고정 대기가 중복이기 때문입니다.
-  2026-12-17 라이브 확인에서 새 도구 설명 반영, `Batch` 동작, 바깥 호출 종료 즉시 해제를 확인했습니다.
-  같은 날 `Terminal` visible 창도 라이브로 확인했습니다.
-  `mirror`는 cmd 창으로 명령·출력·에러를 한 방향으로 보여 주고, `interactive`는 실제 cmd.exe 창을 열어 사람이 직접 칠 수 있으며 에이전트 명령과 에러도 그 창과 세션 버퍼 양쪽에 떴습니다.
-  세션에서 `whoami`를 실행해 제한 계정 `muse`로 도는 것을 확인했습니다.
-  시작 폴더가 `C:\Windows\System32`여도 그 계정은 읽기·실행만 가능해 파일 생성 시도가 거부됐고, 기존 시스템 파일 수정·삭제 권한도 없었습니다.
 - **콘솔 로그**: 도구 호출, Batch 단계, Terminal 세션, 파일 전송을 서버 콘솔에 남깁니다.
   비밀값은 가려집니다.
 
 ## 도구
 
-기존 도구 전부(ControlStatus, Batch, App, DisplayInventory, PowerShell,
-FileSystem, Snapshot, Screenshot, Click, Type, Scroll, Move, Shortcut,
-Wait, WaitFor, Scrape, MultiSelect, MultiEdit, Clipboard, Notification,
-Terminal, Process, Registry)에 해시 도구 `HashId`가 모듈(`src/HashId`)로
-추가됐습니다. Process/Registry는 config의 `[tools] exclude`에 넣으면 목록에서 빠지며, 제외를 풀면 동작합니다.
+데스크톱 확인·조작, 명령 실행, 파일, 클립보드 등 기존 도구 전부에 해시 도구 `HashId`가 모듈(`src/HashId`)로 추가됐습니다.
+Process/Registry는 config의 `[tools] exclude`에 넣으면 목록에서 빠지며, 제외를 풀면 동작합니다.
 GUI에는 해시 도구를 넣지 않았습니다.
-
-도구 의미·기본값·반환 문구·오류 코드의 원본은 이 저장소의 도구 정의와 테스트입니다. 예를 들어 Terminal의 `name`이 곧 `session_id`이고, WaitFor
-조건은 문서화된 다섯 개(text_exists, active_window, element_exists,
-element_enabled, focused_element)만 받으며, Click/Type의 `label`은
-마지막 Snapshot이 부여한 정수 id이고, Snapshot/Screenshot의 `region`은
-`[left, top, right, bottom]`, `display`는 인덱스 배열입니다. Batch의
-`expect`·절단·timeout 종료 보고, FileSystem의 줄 단위 읽기·Desktop
-기준 상대 경로, Scrape의 SSRF 차단과 untrusted 울타리도 그대로입니다.
+도구 목록과 의미·기본값·반환 문구·오류 코드의 원본은 서버가 `tools/list`로 주는 도구 설명과 이 저장소의 도구 정의·테스트입니다.
 
 해시 도구의 등록 파일 위치는 config의 `[hash_id] registry_root` 또는
 호출 인자 `registry_root`로 지정합니다. 읽기 명령
@@ -152,21 +127,13 @@ element_enabled, focused_element)만 받으며, Click/Type의 `label`은
 
 ## 인가
 
-인가 모델은 다음과 같습니다. 잎 키(예: `FileSystem.write`),
-`allow`/`allow+control`/`ask`/`ask+control`/`deny`, 규칙 없음은 거부,
-부모 규칙은 잎으로 확장되고, 규칙별 `delay_seconds`/
-`approval_timeout_seconds`/`on_timeout`를 지원합니다.
-`Terminal.start/send`는 `PowerShell` 규칙이 있을 때 그 규칙을 따르고,
-Batch 단계마다 인가가 적용됩니다. `ask` 승인 창이 열려 있는 동안에는
-ControlStatus 외 호출이 거부되고, 승인 창은 마스킹된 인자를 보여주며
-Enter로 승인되지 않습니다. 인가 설정은 호출마다 다시 읽고, 파일이
-사라지거나 깨지면 닫힌 쪽으로 실패합니다.
+도구와 도구 모드마다 `allow`/`allow+control`/`ask`/`ask+control`/`deny` 중 하나를 정하고, 규칙이 없으면 거부됩니다.
+`Terminal.start/send`는 `PowerShell` 규칙을 따르고, Batch 단계마다 인가가 적용됩니다.
+`ask` 승인 창이 열려 있는 동안에는 ControlStatus 외 호출이 거부되고, 승인 창은 마스킹된 인자를 보여주며 Enter로 승인되지 않습니다.
+인가 설정은 호출마다 다시 읽고, 파일이 사라지거나 깨지면 닫힌 쪽으로 실패합니다.
+leaf 규칙, 상속, 프리셋, 최종값 해석을 포함한 config 모델의 원본은 [config GUI 문서](GenDocs/windows-mcp-config-gui.ko.md)입니다.
 
-데스크톱 제어 소유권은 다음과 같습니다: 상태 기계
-(disabled/unavailable/user/ready/ai/takeover_pending), 동의 카운트다운
-(기본 10초), 물리 입력 억제와 Ctrl+Alt+Shift+Backspace 회수, 입력
-원장, 오버레이 표시, Batch 동안 소유권 유지, `[control]` 설정
-(enabled/idle_timeout_seconds/consent_countdown_seconds).
+데스크톱 제어 소유권은 동의 카운트다운(기본 10초)과 오버레이 표시를 거치며, `Batch` 동안 유지되고 Ctrl+Alt+Shift+Backspace로 사용자가 되찾습니다.
 
 ## GUI로 설정 파일을 생성합니다
 
@@ -184,7 +151,6 @@ Server 탭 변경은 서버 시작 때 읽으므로 재시작이 필요합니다
 
 ## 알려진 제한
 
-- config GUI는 이 솔루션의 `tools/WindowsMcpConfigGui`에 있습니다.
 - 오버레이/캡처 플래시의 렌더링은 단순합니다.
 - Firefox IA2 DOM 폴백은 재현하지 않았습니다. Chromium 계열 DOM과
   UIA 트리는 제공합니다.
