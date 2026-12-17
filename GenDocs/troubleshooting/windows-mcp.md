@@ -22,7 +22,8 @@ The running server does not have this fix until it is restarted.
 
 ## Server does not start
 
-If port 8000 is already in use, startup is refused with `Failed to bind to address http://[::]:8000: address already in use`.
+If the port set in the config is already in use, startup is refused with an error of the form `Failed to bind to address http://[::]:<configured port>: address already in use`.
+With the default port unchanged, `<configured port>` is 8000.
 Two servers cannot share one port.
 Stop the existing server, then start again.
 

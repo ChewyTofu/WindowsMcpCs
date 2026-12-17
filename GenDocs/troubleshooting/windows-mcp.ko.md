@@ -22,7 +22,8 @@
 
 ## 서버가 시작되지 않음
 
-포트 8000이 이미 사용 중이면 `Failed to bind to address http://[::]:8000: address already in use` 오류로 시작이 거부됩니다.
+config에 설정된 포트가 이미 사용 중이면 `Failed to bind to address http://[::]:<설정된 포트>: address already in use` 형태의 오류로 시작이 거부됩니다.
+기본 포트를 그대로 쓰는 경우 `<설정된 포트>`는 8000입니다.
 같은 포트로 서버 두 개를 띄울 수는 없습니다.
 기존 서버를 멈춘 뒤 다시 켭니다.
 
