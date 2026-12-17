@@ -42,6 +42,10 @@ try
 
         [authorization.modes.Development.tools]
         PowerShell = "allow"
+        WaitFor = "allow"
+        "Terminal.status" = "allow"
+        "Terminal.read" = "allow"
+        "Terminal.list" = "allow"
         """);
     var config = ServerConfig.Load(configPath);
     Check("config port", config.Port == 8123);
@@ -129,11 +133,22 @@ try
     Check("batch step2 skipped",
         results[2]!["status"]!.GetValue<string>() == "skipped");
 
-    // Terminal session keeps state
+    // Terminal session keeps state; name IS the session_id (original
+    // Python tools/terminal.py semantics), duplicate running name errors.
     var start = await dispatcher.CallAsync("Terminal", new JsonObject
-    { ["mode"] = "start", ["shell"] = "cmd" });
-    var sessionId = start.PlainText().Split('\n')[0].Split(':')[1].Trim();
-    Check("terminal start", sessionId.StartsWith("term-"), start.PlainText());
+    { ["mode"] = "start", ["shell"] = "cmd", ["name"] = "cs-test" });
+    var sessionId = JsonNode.Parse(start.PlainText())!["session_id"]!
+        .GetValue<string>();
+    Check("terminal name is session_id", sessionId == "cs-test", start.PlainText());
+    var dup = await dispatcher.CallAsync("Terminal", new JsonObject
+    { ["mode"] = "start", ["shell"] = "cmd", ["name"] = "cs-test" });
+    Check("terminal duplicate name error",
+        dup.IsError && dup.PlainText().Contains("already running"), dup.PlainText());
+    var unknown = await dispatcher.CallAsync("Terminal", new JsonObject
+    { ["mode"] = "status", ["session_id"] = "no-such" });
+    Check("terminal unknown session error",
+        unknown.IsError && unknown.PlainText().Contains("no terminal session"),
+        unknown.PlainText());
     await dispatcher.CallAsync("Terminal", new JsonObject
     {
         ["mode"] = "send", ["session_id"] = sessionId,
@@ -145,6 +160,40 @@ try
         ["command"] = "echo %WMCS_TEST%", ["wait_seconds"] = 0.5,
     });
     Check("terminal state kept", echo.PlainText().Contains("alive"), echo.PlainText());
+    var unnamed = await dispatcher.CallAsync("Terminal", new JsonObject
+    { ["mode"] = "start", ["shell"] = "cmd" });
+    var unnamedId = JsonNode.Parse(unnamed.PlainText())!["session_id"]!
+        .GetValue<string>();
+    Check("terminal unnamed id is 12 hex",
+        System.Text.RegularExpressions.Regex.IsMatch(unnamedId, "^[0-9a-f]{12}$"),
+        unnamed.PlainText());
+
+    // WaitFor: original five conditions, aliases, validation wording.
+    Check("waitfor alias focused",
+        SystemTools.NormalizeWaitForCondition("focused", null, null, 10, 0.25)
+            == "focused_element");
+    var badCond = await dispatcher.CallAsync("WaitFor", new JsonObject
+    { ["condition"] = "window_exists", ["text"] = "x", ["timeout"] = 1 });
+    Check("waitfor invented condition rejected",
+        badCond.IsError && badCond.PlainText().Contains("condition must be one of"),
+        badCond.PlainText());
+    var activeMiss = await dispatcher.CallAsync("WaitFor", new JsonObject
+    {
+        ["condition"] = "active_window",
+        ["text"] = "no-such-window-xyz", ["timeout"] = 0.5, ["interval"] = 0.25,
+    });
+    Check("waitfor active_window implemented",
+        activeMiss.IsError && activeMiss.PlainText().Contains("active window was"),
+        activeMiss.PlainText());
+    var focusedMiss = await dispatcher.CallAsync("WaitFor", new JsonObject
+    {
+        ["condition"] = "focused_element",
+        ["text"] = "no-such-element-xyz", ["timeout"] = 0.5, ["interval"] = 0.25,
+    });
+    Check("waitfor focused_element implemented",
+        focusedMiss.IsError &&
+        focusedMiss.PlainText().Contains("matching focused element was absent"),
+        focusedMiss.PlainText());
     // Terminal.close has no rule here; close through a fresh dispatcher would
     // still deny, so just verify denial is reported, session dies with process.
     var close = await dispatcher.CallAsync("Terminal", new JsonObject

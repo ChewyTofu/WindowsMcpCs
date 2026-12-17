@@ -32,6 +32,11 @@ Wait, WaitFor, Scrape, MultiSelect, MultiEdit, Clipboard, Notification,
 Terminal)에 해시 도구 `HashId`가 모듈(`src/HashId`)로 추가됐습니다.
 GUI에는 해시 도구를 넣지 않았습니다.
 
+도구 의미는 Python 포크 원본을 따릅니다. 예를 들어 Terminal의
+`name`이 곧 `session_id`이고, WaitFor 조건은 문서화된 다섯 개
+(text_exists, active_window, element_exists, element_enabled,
+focused_element)만 받습니다.
+
 해시 도구의 등록 파일 위치는 config의 `[hash_id] registry_root` 또는
 호출 인자 `registry_root`로 지정합니다. 읽기 명령
 (check/get/expand/new-id)은 권한 설정이 필요 없고, 쓰기 명령은

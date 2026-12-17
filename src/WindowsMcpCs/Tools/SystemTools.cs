@@ -207,59 +207,116 @@ internal sealed class SystemTools(ServerConfig config, ControlState control)
             CopyTree(dir, Path.Combine(dest, Path.GetFileName(dir)), overwrite);
     }
 
+    // Ported from the Python fork's tools/terminal.py: mode defaults to
+    // list, name is the session_id, results are the original status dict
+    // fields as JSON, send waits for output to go quiet (0.3s).
     public async Task<ToolResult> Terminal(JsonObject a)
     {
-        var mode = Args.ReqStr(a, "mode");
+        var mode = (Args.Str(a, "mode") ?? "list").Trim().ToLowerInvariant();
+        if (mode.Length == 0) mode = "list";
         switch (mode)
         {
             case "start":
             {
                 var shell = Args.Str(a, "shell");
                 if (string.IsNullOrEmpty(shell)) shell = config.DefaultShell;
-                var s = _terminals.Start(shell, Args.Str(a, "cwd"), Args.Str(a, "name"));
-                var note = Args.Bool(a, "visible")
-                    ? "\nvisible mirror is not reproduced in the C# server; session runs hidden"
-                    : "";
-                await Task.Delay(300);
-                return ToolResult.Text(
-                    $"session_id: {s.Id}\nname: {s.Name}\nshell: {shell}{note}\n" +
-                    TerminalSessions.Read(s, 0));
+                var s = _terminals.Start(shell, Args.Str(a, "cwd"),
+                    Args.Str(a, "name"), Args.Bool(a, "visible"),
+                    Args.Str(a, "window_mode") ?? "mirror");
+                var status = TerminalStatus(s);
+                if (s.Visible)
+                    status["visible_note"] =
+                        "visible mirror/interactive window is not reproduced " +
+                        "in the C# server; session runs hidden";
+                return ToolResult.Text(status.ToJsonString());
             }
             case "send":
             {
-                var s = _terminals.Get(Args.ReqStr(a, "session_id"));
-                var before = TerminalSessions.Length(s);
-                await s.Proc.StandardInput.WriteLineAsync(Args.ReqStr(a, "command"));
-                await s.Proc.StandardInput.FlushAsync();
-                var wait = Args.Num(a, "wait_seconds", 1);
-                await Task.Delay(TimeSpan.FromSeconds(Math.Clamp(wait, 0, 120)));
-                return ToolResult.Text(TerminalSessions.Read(s, before));
+                var command = Args.Str(a, "command")
+                    ?? throw new ArgumentException(
+                        "command is required for mode 'send'");
+                var s = _terminals.Get(Args.Str(a, "session_id"));
+                var startOffset = s.TotalOffset;
+                TerminalSessions.Write(s, command);
+                var wait = Args.Num(a, "wait_seconds", 0);
+                if (wait > 0)
+                {
+                    var deadline = DateTimeOffset.Now + TimeSpan.FromSeconds(wait);
+                    while (DateTimeOffset.Now < deadline)
+                    {
+                        if (s.Proc.HasExited) break;
+                        if (s.TotalOffset > startOffset &&
+                            DateTimeOffset.Now - s.LastOutputAt >=
+                                TimeSpan.FromSeconds(0.3))
+                            break;
+                        await Task.Delay(50);
+                    }
+                    await Task.Delay(50);
+                }
+                var (text, offset, truncated) = s.SliceFrom(startOffset);
+                var result = TerminalStatus(s);
+                result["output"] = text;
+                result["offset"] = offset;
+                result["next_offset"] = s.TotalOffset;
+                result["truncated"] = truncated;
+                return ToolResult.Text(result.ToJsonString());
             }
             case "read":
             {
-                var s = _terminals.Get(Args.ReqStr(a, "session_id"));
-                return ToolResult.Text(
-                    TerminalSessions.Read(s, Args.Int(a, "offset", 0)));
+                var s = _terminals.Get(Args.Str(a, "session_id"));
+                var hasOffset = a["offset"] != null;
+                var from = hasOffset ? Args.Int(a, "offset", 0) : s.ReadCursor;
+                var (text, offset, truncated) = s.SliceFrom(from);
+                var next = s.TotalOffset;
+                if (!hasOffset) s.ReadCursor = next;
+                var result = TerminalStatus(s);
+                result["output"] = text;
+                result["offset"] = offset;
+                result["next_offset"] = next;
+                result["truncated"] = truncated;
+                return ToolResult.Text(result.ToJsonString());
             }
             case "status":
-            {
-                var s = _terminals.Get(Args.ReqStr(a, "session_id"));
                 return ToolResult.Text(
-                    $"session_id: {s.Id}\nname: {s.Name}\nrunning: {!s.Proc.HasExited}\n" +
-                    $"output_chars: {TerminalSessions.Length(s)}\nstarted: {s.Started:o}");
-            }
+                    TerminalStatus(_terminals.Get(Args.Str(a, "session_id")))
+                        .ToJsonString());
             case "list":
-                return ToolResult.Text(string.Join("\n", _terminals.List().Select(s =>
-                    $"{s.Id}\t{s.Name}\trunning={!s.Proc.HasExited}")));
+            {
+                var sessions = new JsonArray();
+                foreach (var s in _terminals.List()) sessions.Add(TerminalStatus(s));
+                return ToolResult.Text(
+                    new JsonObject { ["sessions"] = sessions }.ToJsonString());
+            }
             case "close":
             {
-                var id = Args.ReqStr(a, "session_id");
-                return ToolResult.Text(_terminals.Close(id)
-                    ? $"closed {id}" : $"unknown session {id}");
+                var result = TerminalStatus(_terminals.Close(Args.Str(a, "session_id")));
+                result["closed"] = true;
+                return ToolResult.Text(result.ToJsonString());
             }
             default:
-                return ToolResult.Error($"unknown Terminal mode: {mode}");
+                throw new ArgumentException(
+                    $"unknown Terminal mode '{mode}'; use start/send/read/status/list/close");
         }
+    }
+
+    private static JsonObject TerminalStatus(TerminalSessions.Session s)
+    {
+        var exited = s.Proc.HasExited;
+        return new JsonObject
+        {
+            ["session_id"] = s.Id,
+            ["shell"] = s.Shell,
+            ["cwd"] = s.Cwd,
+            ["pid"] = s.Proc.Id,
+            ["alive"] = !exited,
+            ["exit_code"] = exited ? s.Proc.ExitCode : null,
+            ["created_at"] = s.CreatedAt.ToUnixTimeMilliseconds() / 1000.0,
+            ["visible"] = s.Visible,
+            ["window_mode"] = s.WindowMode,
+            ["viewer_pid"] = null,
+            ["output_offset"] = s.TotalOffset,
+            ["read_cursor"] = s.ReadCursor,
+        };
     }
 
     public ToolResult ClipboardTool(JsonObject a)
@@ -306,51 +363,150 @@ internal sealed class SystemTools(ServerConfig config, ControlState control)
         return ToolResult.Text($"waited {duration}s");
     }
 
+    // Ported from the Python fork's tools/input.py WaitFor: exactly the
+    // five documented conditions (plus the original aliases), original
+    // validation, defaults (timeout 10, interval 0.25), case-insensitive
+    // substring matching, and the original result/error wording.
     public async Task<ToolResult> WaitFor(JsonObject a)
     {
-        var condition = Args.ReqStr(a, "condition");
-        var timeout = Args.Num(a, "timeout", 30);
-        var interval = Math.Max(0.1, Args.Num(a, "interval", 0.5));
-        var deadline = DateTimeOffset.Now + TimeSpan.FromSeconds(timeout);
+        var condition = NormalizeWaitForCondition(
+            Args.ReqStr(a, "condition"), Args.Str(a, "text"),
+            Args.Str(a, "window_name"),
+            Args.Num(a, "timeout", 10), Args.Num(a, "interval", 0.25));
+        var timeout = Args.Num(a, "timeout", 10);
+        var interval = Args.Num(a, "interval", 0.25);
+        var started = DateTimeOffset.Now;
+        var deadline = started + TimeSpan.FromSeconds(timeout);
+        var attempts = 0;
+        var detail = "condition was not evaluated";
         while (true)
         {
-            var (ok, detail) = CheckCondition(condition, a);
-            if (ok) return ToolResult.Text($"condition met: {condition} ({detail})");
-            if (DateTimeOffset.Now >= deadline)
+            attempts++;
+            var (ok, d) = CheckWaitCondition(condition,
+                Args.Str(a, "text"), Args.Str(a, "window_name"));
+            detail = d;
+            if (ok)
+            {
+                var elapsed = (DateTimeOffset.Now - started).TotalSeconds;
+                return ToolResult.Text(
+                    $"WaitFor condition '{condition}' satisfied after " +
+                    $"{elapsed:F2}s and {attempts} attempt(s): {detail}.");
+            }
+            var remaining = deadline - DateTimeOffset.Now;
+            if (remaining <= TimeSpan.Zero)
                 return ToolResult.Error(
-                    $"condition not met within {timeout}s: {condition} ({detail})");
-            await Task.Delay(TimeSpan.FromSeconds(interval));
+                    $"Timed out after {timeout:F2}s waiting for " +
+                    $"'{condition}': {detail}.");
+            await Task.Delay(TimeSpan.FromSeconds(
+                Math.Min(interval, remaining.TotalSeconds)));
         }
     }
 
-    private static (bool, string) CheckCondition(string condition, JsonObject a)
+    internal static string NormalizeWaitForCondition(string condition,
+        string? text, string? windowName, double timeout, double interval)
     {
-        var text = Args.Str(a, "text") ?? "";
-        var windowName = Args.Str(a, "window_name") ?? "";
-        var windows = Win32.VisibleWindows();
-        return condition switch
+        if (!double.IsFinite(timeout))
+            throw new ArgumentException("timeout must be a finite number");
+        if (!double.IsFinite(interval))
+            throw new ArgumentException("interval must be a finite number");
+        var normalized = condition.Trim().ToLowerInvariant().Replace('-', '_');
+        normalized = normalized switch
         {
-            "window_exists" => (windows.Any(w => w.Title.Contains(
-                windowName, StringComparison.OrdinalIgnoreCase)), windowName),
-            "window_gone" => (!windows.Any(w => w.Title.Contains(
-                windowName, StringComparison.OrdinalIgnoreCase)), windowName),
-            "text_exists" => (UiTree.AnyText(text), text),
-            "text_gone" => (!UiTree.AnyText(text), text),
-            "element_exists" => (UiTree.FindLabel(text) != null, text),
-            "element_enabled" => ElementEnabled(text),
-            _ => (false, $"unknown condition {condition}"),
+            "text" => "text_exists",
+            "window" => "active_window",
+            "element" => "element_exists",
+            "enabled" => "element_enabled",
+            "focused" => "focused_element",
+            _ => normalized,
         };
+        if (normalized is not ("text_exists" or "active_window" or
+                "element_exists" or "element_enabled" or "focused_element"))
+            throw new ArgumentException(
+                "condition must be one of: text_exists, active_window, " +
+                "element_exists, element_enabled, focused_element");
+        if (timeout <= 0 || timeout > 120)
+            throw new ArgumentException(
+                "timeout must be greater than 0 and at most 120 seconds");
+        if (interval <= 0 || interval > 5)
+            throw new ArgumentException(
+                "interval must be greater than 0 and at most 5 seconds");
+        if (normalized == "text_exists" && string.IsNullOrEmpty(text))
+            throw new ArgumentException(
+                "text is required when condition is text_exists");
+        if (normalized == "active_window" &&
+            string.IsNullOrEmpty(text) && string.IsNullOrEmpty(windowName))
+            throw new ArgumentException(
+                "text or window_name is required when condition is active_window");
+        if (normalized is "element_exists" or "element_enabled" &&
+            string.IsNullOrEmpty(text) && string.IsNullOrEmpty(windowName))
+            throw new ArgumentException(
+                "text or window_name is required when condition is " +
+                "element_exists or element_enabled");
+        return normalized;
     }
 
-    private static (bool, string) ElementEnabled(string label)
+    private static bool TextMatches(string? value, string? expected) =>
+        expected == null || (value != null &&
+            value.Contains(expected, StringComparison.OrdinalIgnoreCase));
+
+    private static bool NodeMatches(UiTree.Node node, string? text,
+        string? windowName) =>
+        (TextMatches(node.Name, text) || TextMatches(node.ControlType, text)) &&
+        TextMatches(node.WindowName, windowName);
+
+    private static (bool, string) CheckWaitCondition(string condition,
+        string? text, string? windowName)
     {
+        if (condition == "active_window")
+        {
+            var expected = windowName ?? text;
+            var fg = Win32.GetForegroundWindow();
+            var activeName = fg == IntPtr.Zero ? "" : Win32.WindowTitle(fg);
+            return TextMatches(activeName, expected)
+                ? (true, $"active window matched '{activeName}'")
+                : (false, $"active window was '{activeName}'");
+        }
         var (nodes, _) = UiTree.Walk(null, maxDepth: 8, maxNodes: 2000);
-        var node = nodes.FirstOrDefault(n =>
-            n.Name.Contains(label, StringComparison.OrdinalIgnoreCase));
-        if (node == null) return (false, $"element not present: {label}");
-        return node.Enabled
-            ? (true, label)
-            : (false, $"element present but disabled: {label}");
+        switch (condition)
+        {
+            case "text_exists":
+            {
+                var sources = Win32.VisibleWindows().Select(w => w.Title)
+                    .Concat(nodes.SelectMany(n =>
+                        new[] { n.Name, n.ControlType, n.WindowName }));
+                return sources.Any(src => TextMatches(src, text))
+                    ? (true, $"text '{text}' appeared")
+                    : (false, $"text '{text}' was absent");
+            }
+            case "element_exists":
+            case "element_enabled":
+            {
+                var matchedDisabled = false;
+                foreach (var node in nodes)
+                {
+                    if (!NodeMatches(node, text, windowName)) continue;
+                    if (condition == "element_enabled" && !node.Enabled)
+                    {
+                        matchedDisabled = true;
+                        continue;
+                    }
+                    return (true, $"element matched '{node.Name}'");
+                }
+                return matchedDisabled
+                    ? (false, "matching element was present but disabled")
+                    : (false, "matching element was absent");
+            }
+            case "focused_element":
+            {
+                foreach (var node in nodes)
+                    if (node.HasFocus && NodeMatches(node, text, windowName))
+                        return (true, $"focused element matched '{node.Name}'");
+                return (false, "matching focused element was absent");
+            }
+            default:
+                throw new ArgumentException(
+                    $"Unsupported WaitFor condition: {condition}");
+        }
     }
 
     public async Task<ToolResult> Scrape(JsonObject a)

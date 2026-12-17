@@ -32,6 +32,11 @@ Shortcut, Wait, WaitFor, Scrape, MultiSelect, MultiEdit, Clipboard,
 Notification, Terminal) plus the hash tool `HashId` as a separate module
 (`src/HashId`). The hash tool is not in any GUI.
 
+Tool semantics follow the Python fork original: for example, Terminal's
+`name` is the `session_id`, and WaitFor accepts only the five documented
+conditions (text_exists, active_window, element_exists, element_enabled,
+focused_element).
+
 The hash registry location comes from `[hash_id] registry_root` in the
 config or the `registry_root` call argument. Read commands
 (check/get/expand/new-id) need no permission setting; write commands

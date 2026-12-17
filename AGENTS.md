@@ -30,3 +30,7 @@ work rules live there.
   this repository is its replacement. Switching and restarting the
   server is the user's step.
 - The user pushes.
+- Tool semantics come from the Python fork's `src/windows_mcp/tools/`.
+  Do not invent modes, conditions, or return fields while
+  reimplementing; check against the original. (E.g. Terminal `name`
+  is the `session_id`; WaitFor has five conditions.)

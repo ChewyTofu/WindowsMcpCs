@@ -10,7 +10,8 @@ namespace WindowsMcpCs.Desktop;
 internal static class UiTree
 {
     public sealed record Node(string Name, string ControlType, int X, int Y,
-        int Width, int Height, bool Enabled, int Depth);
+        int Width, int Height, bool Enabled, int Depth,
+        bool HasFocus = false, string WindowName = "");
 
     public static (List<Node> Nodes, bool Truncated) Walk(
         IntPtr? window, int maxDepth = 6, int maxNodes = 400)
@@ -20,17 +21,22 @@ internal static class UiTree
             : AutomationElement.RootElement;
         var nodes = new List<Node>();
         var truncated = false;
-        var queue = new Queue<(AutomationElement El, int Depth)>();
-        queue.Enqueue((root, 0));
+        var queue = new Queue<(AutomationElement El, int Depth, string WindowName)>();
+        queue.Enqueue((root, 0, ""));
         while (queue.Count > 0)
         {
-            var (el, depth) = queue.Dequeue();
+            var (el, depth, windowName) = queue.Dequeue();
             try
             {
                 var cur = el.Current;
                 var r = cur.BoundingRectangle;
+                // Depth-1 elements under the desktop root are top-level
+                // windows; their name is the window_name of descendants,
+                // matching the Python tree node's window_name.
+                if (depth == 1 && window == null) windowName = cur.Name ?? "";
                 nodes.Add(new Node(cur.Name ?? "", cur.ControlType?.ProgrammaticName ?? "",
-                    (int)r.X, (int)r.Y, (int)r.Width, (int)r.Height, cur.IsEnabled, depth));
+                    (int)r.X, (int)r.Y, (int)r.Width, (int)r.Height, cur.IsEnabled, depth,
+                    cur.HasKeyboardFocus, windowName));
             }
             catch { continue; }
             if (nodes.Count >= maxNodes) { truncated = queue.Count > 0; break; }
@@ -39,7 +45,7 @@ internal static class UiTree
             {
                 var children = el.FindAll(TreeScope.Children, Condition.TrueCondition);
                 foreach (AutomationElement child in children)
-                    queue.Enqueue((child, depth + 1));
+                    queue.Enqueue((child, depth + 1, windowName));
             }
             catch { /* element vanished mid-walk */ }
         }

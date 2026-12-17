@@ -27,3 +27,6 @@
 - 기존 Python Windows-MCP 저장소는 유지·보수 대상이며, 이 저장소가
   교체본이다. 서버 교체와 재시작은 사용자가 한다.
 - push는 사용자가 한다.
+- 도구 의미의 원본은 Python 포크의 `src/windows_mcp/tools/`이다.
+  새로 구현하면서 모드·조건·반환 필드를 지어내지 말고 원본과 대조해라.
+  (예: Terminal `name` = `session_id`, WaitFor 조건 다섯 개)
