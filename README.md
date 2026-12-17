@@ -22,6 +22,13 @@ src\WindowsMcpCs\bin\Release\net10.0-windows\windows-mcp-cs.exe serve
   OAuth, IP allowlist, CORS, and TrustedHost settings mean the same as
   in the Python fork. Binding a non-loopback address without auth is
   refused unless `--allow-insecure-remote` is given.
+  Background execution (hidden or detached launch with no console
+  window visible to the user) is refused by default
+  (`allow_background = false`). To allow it, turn on Background run
+  in the config GUI Server tab or set `[server] allow_background =
+  true` in the config. There is no CLI/environment override.
+  `install` (registering a background start at login) needs the same
+  opt-in.
 - `auth [--force]`: issue the auth key the same way the Python fork
   does, printing the key and client config JSON. It rewrites the
   server settings in the config, so check before running it.
@@ -80,9 +87,9 @@ indication, ownership held across a Batch, and the `[control]` settings
 
 ## Known differences from the Python fork
 
-- The config GUI is still the existing Windows-MCP
+- The config GUI lives in this solution at
   `tools/WindowsMcpConfigGui`; the config format is identical, so it
-  keeps working.
+  also works with the Python fork.
 - Overlay/capture-flash rendering is simpler than the original; the
   behavioral semantics (state, consent, suppression, takeover) match.
 - The Firefox IA2 DOM fallback is not reproduced; Chromium DOM and the

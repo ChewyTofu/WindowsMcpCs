@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using WindowsMcpCs;
 using WindowsMcpCs.Authorization;
 using WindowsMcpCs.Files;
 using WindowsMcpCs.Mcp;
@@ -136,7 +137,26 @@ public static class CoreTests
             defaults.Port == 8000 && !defaults.AuthorizationPresent &&
             defaults.ControlEnabled &&
             defaults.ControlIdleTimeoutSeconds == 0.1 &&
-            defaults.DefaultShell == "cmd");
+            defaults.DefaultShell == "cmd" &&
+            !defaults.AllowBackground);
+        Check("config allow_background loaded",
+            ServerConfig.Load(WriteConfig(dir, "bg.toml",
+                "[server]\nallow_background = true\n"))
+                .AllowBackground);
+        Throws("config allow_background type rejected", () =>
+            ServerConfig.Load(WriteConfig(dir, "badbg.toml",
+                "[server]\nallow_background = \"yes\"\n")),
+            "server.allow_background");
+        Check("background: no console is background",
+            BackgroundGuard.IsBackground(false, false, false, false, false));
+        Check("background: visible console is foreground",
+            !BackgroundGuard.IsBackground(true, true, false, true, true));
+        Check("background: hidden classic console is background",
+            BackgroundGuard.IsBackground(true, false, false, true, true));
+        Check("background: Windows Terminal pseudo console is foreground",
+            !BackgroundGuard.IsBackground(true, false, true, true, false));
+        Check("background: pseudo console without console stdio is background",
+            BackgroundGuard.IsBackground(true, false, true, false, false));
 
         Throws("config invalid transport rejected", () =>
             ServerConfig.Load(WriteConfig(dir, "bad1.toml",

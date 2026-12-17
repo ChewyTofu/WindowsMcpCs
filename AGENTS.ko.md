@@ -18,6 +18,7 @@
   스크린샷·UIA), `Files/`(/files 전송)로 모듈과 폴더를 나눈다.
 - `src/HashId`: 해시 도구 모듈. 서버와 코드가 섞이지 않게 별도
   프로젝트로 유지하고, GUI에 넣지 않는다.
+- `tools/WindowsMcpConfigGui`: config GUI. 해시 도구는 넣지 않는다.
 - `tests/WindowsMcpCs.Tests`: 외부 패키지 없는 테스트 러너.
 - 도구 설명과 스키마 원본은 `src/WindowsMcpCs/Mcp/tool-definitions.json`
   이며, 기존 Python 서버의 tools/list에서 가져왔다. 도구를 바꾸면

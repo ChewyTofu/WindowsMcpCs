@@ -364,6 +364,22 @@ public static class Program
             throw new ClickException(ex.Message);
         }
 
+        // Background guard: a server the user cannot see is dangerous,
+        // so it needs explicit opt-in. Default allow_background=false.
+        // There is deliberately no CLI/env override.
+        if (!config.AllowBackground &&
+            BackgroundGuard.IsBackgroundLaunch(out var backgroundReason))
+        {
+            throw new ClickException(
+                "Refusing to start in the background: " +
+                backgroundReason + ".\n" +
+                "  Start it from a visible terminal, or allow " +
+                "background execution in the config GUI " +
+                "(Server tab, Background run) / set " +
+                "[server] allow_background = true in " +
+                (configPath ?? ServerConfig.DefaultPath()) + ".");
+        }
+
         config.ControlEnabled = Choose(options, "--control",
             ParseBoolOption(options.Get("--control") ?? "true") ?? true,
             config.ControlEnabled);
@@ -1419,6 +1435,17 @@ public static class Program
         var transport = options.Get("--transport")!;
         var host = options.Get("--host")!;
         var port = options.Get("--port")!;
+
+        // install registers a headless background server, so it needs
+        // the same explicit opt-in as a background serve.
+        var installConfigPath = ServerConfig.DefaultPath();
+        var installConfig = ServerConfig.Load(installConfigPath);
+        if (!installConfig.AllowBackground)
+            throw new ClickException(
+                "Refusing to install a background server: " +
+                "[server] allow_background is false (the default).\n" +
+                "  Allow background execution in the config GUI " +
+                "(Server tab, Background run) first.");
 
         var query = RunConsoleTool("schtasks", "/Query", "/TN", TaskName);
         if (query.ExitCode == 0 && !options.Flag("--force"))

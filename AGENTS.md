@@ -19,6 +19,7 @@ work rules live there.
   `Desktop/` (Win32, screenshot, UIA), and `Files/` (/files transfer).
 - `src/HashId`: the hash tool module. Keep it a separate project so its
   code never mixes with the server, and keep it out of any GUI.
+- `tools/WindowsMcpConfigGui`: the config GUI. Keep the hash tool out.
 - `tests/WindowsMcpCs.Tests`: test runner with no external packages.
 - Tool descriptions and schemas live in
   `src/WindowsMcpCs/Mcp/tool-definitions.json`, taken from the Python

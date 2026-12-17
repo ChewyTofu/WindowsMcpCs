@@ -88,7 +88,7 @@ internal static class Win32
     public delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdc, ref Rect rect, IntPtr data);
 
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out Point p);
-    [DllImport("user32.dll", SetLastError = true)]
+    [DllImport("user32.dll", EntryPoint = "SetCursorPos", SetLastError = true)]
     private static extern bool SetCursorPosNative(int x, int y);
     // Kept for existing callers; new code uses SetCursorPosOrThrow.
     public static bool SetCursorPos(int x, int y) => SetCursorPosNative(x, y);

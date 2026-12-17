@@ -22,6 +22,12 @@ src\WindowsMcpCs\bin\Release\net10.0-windows\windows-mcp-cs.exe serve
   IP 허용 목록·CORS·TrustedHost 설정도 Python 포크와 같은 의미입니다.
   비루프백 주소에 인증 없이 바인딩하면 시작을 거부합니다
   (`--allow-insecure-remote`로만 허용).
+  백그라운드 실행(사용자에게 보이는 콘솔 창 없이 숨김·분리 실행)은
+  기본값 `false`라 시작을 거부합니다. 허용하려면 config GUI Server
+  탭의 Background run을 켜거나 config `[server]`에
+  `allow_background = true`를 적으십시오. CLI·환경변수 우회는
+  없습니다. `install`(로그인 시 백그라운드 시작 등록)도 같은 허용이
+  필요합니다.
 - `auth [--force]`: Python 포크와 같은 방식으로 인증 키를 발급하고
   키와 클라이언트 설정 JSON을 출력합니다. config의 서버 설정을
   다시 쓰므로 실행 전에 확인하십시오.
@@ -76,9 +82,8 @@ Enter로 승인되지 않습니다. 인가 설정은 호출마다 다시 읽고,
 
 ## 알려진 차이 (Python 포크 대비)
 
-- config GUI는 아직 이 솔루션이 아니라 기존 Windows-MCP의
-  `tools/WindowsMcpConfigGui`를 씁니다. config 파일 형식이 같아서
-  그대로 동작합니다.
+- config GUI는 이 솔루션의 `tools/WindowsMcpConfigGui`에 있습니다.
+  config 파일 형식이 같아서 Python 포크와도 그대로 동작합니다.
 - 오버레이/캡처 플래시의 렌더링은 원본보다 단순합니다. 상태·동의·
   억제·회수 같은 행동 의미는 원본대로입니다.
 - Firefox IA2 DOM 폴백은 재현하지 않았습니다. Chromium 계열 DOM과

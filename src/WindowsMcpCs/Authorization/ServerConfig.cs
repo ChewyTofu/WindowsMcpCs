@@ -22,6 +22,11 @@ public sealed partial class ServerConfig
     public string Host { get; set; } = "localhost";
     public int Port { get; set; } = 8000;
     public bool AllowInsecureRemote { get; set; }
+    // [server] allow_background: false (default) refuses to serve
+    // when no console window is visible to the user (hidden or
+    // detached launch). Config/GUI only; no CLI/env override, so a
+    // caller cannot bypass it by adding a flag.
+    public bool AllowBackground { get; set; }
     public string? AuthKey { get; set; }
     public string? SslCertFile { get; set; }
     public string? SslKeyFile { get; set; }
@@ -272,6 +277,9 @@ public sealed partial class ServerConfig
         if (server.TryGetValue("allow_insecure_remote", out var insecureRaw))
             AllowInsecureRemote = StrictBool(insecureRaw,
                 "server.allow_insecure_remote");
+        if (server.TryGetValue("allow_background", out var backgroundRaw))
+            AllowBackground = StrictBool(backgroundRaw,
+                "server.allow_background");
         if (server.TryGetValue("auth_key", out var authRaw))
             AuthKey = StrictString(authRaw, "server.auth_key") is
                 { Length: > 0 } key ? key : null;
@@ -484,6 +492,8 @@ public sealed partial class ServerConfig
             serverLines.Add($"port = {Port}");
         if (AllowInsecureRemote)
             serverLines.Add("allow_insecure_remote = true");
+        if (AllowBackground)
+            serverLines.Add("allow_background = true");
         if (!string.IsNullOrEmpty(AuthKey))
             serverLines.Add($"auth_key = {TomlString(AuthKey)}");
         if (!string.IsNullOrEmpty(SslCertFile))
