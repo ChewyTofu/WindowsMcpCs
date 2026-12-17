@@ -30,12 +30,36 @@ A hidden or detached launch with no visible console window is refused as a backg
 The default is `allow_background = false`.
 To run in the background, turn on Background run in the config GUI Server tab, save, and restart.
 
-## Release build copy failure
+## Server restart and Release build copy failure
 
-While the server is running, `windows-mcp-cs.exe` is locked and the Release build fails at the copy step (MSB3026).
+While the server is running, `windows-mcp-cs.exe`, `HashId.dll`, and related files are locked, and the Release build fails at the copy step (MSB3026, MSB3027).
 That is not a compile error.
-Stop the server and build again.
 Replacing and restarting the server is the user's step.
+The agent reports that a restart is needed, with the evidence, and does not restart it on its own.
+
+The restart order is:
+
+1. Press Ctrl+C in the visible console window where the server is running to stop it.
+2. Build Release from the repository root.
+
+   ```cmd
+   dotnet build WindowsMcpCs.slnx -c Release
+   ```
+
+3. Start the server again in a visible terminal.
+   If the Release output folder is registered in the `muse` account `Path`, use the short command.
+
+   ```cmd
+   windows-mcp-cs serve
+   ```
+
+   If it is not registered, run it by repository-root-relative path.
+
+   ```cmd
+   src\WindowsMcpCs\bin\Release\net10.0-windows\windows-mcp-cs.exe serve
+   ```
+
+4. The agent verifies the new build is running through the connection and a tool call.
 
 ## Terminal window focus and command contamination
 

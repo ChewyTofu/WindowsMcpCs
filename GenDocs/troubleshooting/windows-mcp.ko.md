@@ -30,12 +30,36 @@
 기본값이 `allow_background = false`이기 때문입니다.
 백그라운드로 돌리려면 config GUI Server 탭에서 Background run을 켜서 저장한 뒤 다시 시작합니다.
 
-## Release 빌드 복사 실패
+## 서버 재시작과 Release 빌드 복사 실패
 
-서버가 실행 중이면 `windows-mcp-cs.exe`가 잠겨 Release 빌드가 복사 단계(MSB3026)에서 실패합니다.
+서버가 실행 중이면 `windows-mcp-cs.exe`와 `HashId.dll` 등이 잠겨 Release 빌드가 복사 단계(MSB3026, MSB3027)에서 실패합니다.
 컴파일 오류가 아닙니다.
-서버를 멈추고 다시 빌드합니다.
 서버 교체와 재시작은 사용자가 합니다.
+에이전트는 재시작이 필요하다는 사실과 근거를 보고하고 임의로 재시작하지 않습니다.
+
+재시작 순서는 다음과 같습니다.
+
+1. 서버가 돌고 있는 보이는 콘솔 창에서 Ctrl+C를 눌러 서버를 멈춥니다.
+2. 저장소 루트에서 Release 빌드합니다.
+
+   ```cmd
+   dotnet build WindowsMcpCs.slnx -c Release
+   ```
+
+3. 보이는 터미널에서 서버를 다시 켭니다.
+   Release 출력 폴더가 `muse` 계정 `Path`에 등록돼 있으면 짧은 명령을 씁니다.
+
+   ```cmd
+   windows-mcp-cs serve
+   ```
+
+   등록돼 있지 않으면 저장소 루트 기준 상대 경로로 실행합니다.
+
+   ```cmd
+   src\WindowsMcpCs\bin\Release\net10.0-windows\windows-mcp-cs.exe serve
+   ```
+
+4. 에이전트가 연결과 도구 호출로 새 빌드가 도는지 확인합니다.
 
 ## 터미널 창 포커스와 명령 오염
 
