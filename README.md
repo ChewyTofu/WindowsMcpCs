@@ -17,25 +17,41 @@ src\WindowsMcpCs\bin\Release\net10.0-windows\windows-mcp-cs.exe serve
 ```
 
 - `serve [--config <path>] [--port <n>] [--host <h>]`: run the MCP
-  server; defaults come from the config file.
-- `auth [--force]`: issue/reissue the auth key; the value is never printed.
+  server; defaults come from the config file. Transports follow the
+  config/CLI (`stdio`, `sse`, `streamable-http`); TLS, stateless mode,
+  OAuth, IP allowlist, CORS, and TrustedHost settings mean the same as
+  in the Python fork. Binding a non-loopback address without auth is
+  refused unless `--allow-insecure-remote` is given.
+- `auth [--force]`: issue the auth key the same way the Python fork
+  does, printing the key and client config JSON. It rewrites the
+  server settings in the config, so check before running it.
+- `install`/`uninstall`: client registration commands, as in the fork.
 
-Endpoints: `POST /mcp` (Streamable HTTP JSON-RPC) and binary transfer
-`/files`, `/files/batch/upload`, `/files/batch/download`, wire-compatible
-with the existing VM client.
+HTTP endpoints: `/mcp` (Streamable HTTP/SSE JSON-RPC) and binary
+transfer `/files`, `/files/batch/upload`, `/files/batch/download`,
+wire-compatible with the existing VM client. `/files` is authorized
+per file as `FileSystem.read`/`FileSystem.write`.
 
 ## Tools
 
-The existing 21 tools (ControlStatus, Batch, App, DisplayInventory,
+All existing tools (ControlStatus, Batch, App, DisplayInventory,
 PowerShell, FileSystem, Snapshot, Screenshot, Click, Type, Scroll, Move,
 Shortcut, Wait, WaitFor, Scrape, MultiSelect, MultiEdit, Clipboard,
-Notification, Terminal) plus the hash tool `HashId` as a separate module
-(`src/HashId`). The hash tool is not in any GUI.
+Notification, Terminal, Process, Registry) plus the hash tool `HashId`
+as a separate module (`src/HashId`). Process/Registry are excluded in
+the current config, so they do not appear; un-excluding them works.
+The hash tool is not in any GUI.
 
-Tool semantics follow the Python fork original: for example, Terminal's
-`name` is the `session_id`, and WaitFor accepts only the five documented
-conditions (text_exists, active_window, element_exists, element_enabled,
-focused_element).
+Tool semantics, defaults, return wording, and error codes follow the
+Python fork original exactly: Terminal's `name` is the `session_id`,
+WaitFor accepts only the five documented conditions (text_exists,
+active_window, element_exists, element_enabled, focused_element),
+Click/Type `label` is the integer id from the last Snapshot, and
+Snapshot/Screenshot `region` is `[left, top, right, bottom]` with
+`display` as an index array. Batch `expect`/truncation/timeout
+termination reports, FileSystem line-based reads and Desktop-relative
+paths, and Scrape SSRF blocking with the untrusted-content fence also
+match the original.
 
 The hash registry location comes from `[hash_id] registry_root` in the
 config or the `registry_root` call argument. Read commands
@@ -46,25 +62,34 @@ follow `HashId.<command>` authorization rules.
 
 Same shape as the Python fork: leaf keys (e.g. `FileSystem.write`),
 `allow`/`allow+control`/`ask`/`ask+control`/`deny`, no rule means deny,
-`Terminal.start/send` follow the `PowerShell` rule, and every Batch step
-is authorized individually. `ask` shows a local approval dialog; timeout
-is not approval. The config is re-read on every call and fails closed
-when unreadable.
+parent rules expand to leaves, and per-rule `delay_seconds`/
+`approval_timeout_seconds`/`on_timeout` are supported.
+`Terminal.start/send` follow the `PowerShell` rule when present, and
+every Batch step is authorized individually. While an `ask` approval
+dialog is open, every call except ControlStatus is refused; the dialog
+shows masked arguments and Enter does not approve. The authorization
+config is re-read on every call and fails closed when the file
+disappears or breaks.
+
+Desktop-control ownership also matches the original: the state machine
+(disabled/unavailable/user/ready/ai/takeover_pending), consent
+countdown (10 s by default), physical-input suppression with
+Ctrl+Alt+Shift+Backspace takeover, the input ledger, overlay
+indication, ownership held across a Batch, and the `[control]` settings
+(enabled/idle_timeout_seconds/consent_countdown_seconds).
 
 ## Known differences from the Python fork
 
-- Desktop-control consent overlay/countdown and virtual-desktop (VDM)
-  handling are not reproduced. Control is released immediately when the
-  outer call ends.
-- Terminal visible mirror/interactive windows are not reproduced;
-  `visible=true` states in the result that the session runs hidden.
-- Snapshot annotation images and DOM collection are not reproduced; the
-  UI tree and screenshot are provided.
 - The config GUI is still the existing Windows-MCP
   `tools/WindowsMcpConfigGui`; the config format is identical, so it
   keeps working.
-- Registry/Process tools are excluded in the current config and are not
-  implemented; un-excluding them still yields unknown-tool errors.
+- Overlay/capture-flash rendering is simpler than the original; the
+  behavioral semantics (state, consent, suppression, takeover) match.
+- The Firefox IA2 DOM fallback is not reproduced; Chromium DOM and the
+  UIA tree are provided.
+- Fuzzy matching (App launch/switch, Process list) is an approximation
+  whose scores may not exactly match the original library.
+- `HashId` is an intentional addition not present in the Python fork.
 
 ## Tests
 

@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using WindowsMcpCs.Authorization;
 using WindowsMcpCs.Mcp;
 using WindowsMcpCs.Tools;
+using WindowsMcpCs.Tests;
 
 // Minimal test runner (no external packages): prints PASS/FAIL per case,
 // exit code = number of failures.
@@ -80,6 +81,12 @@ try
                  "MultiEdit", "Clipboard", "Notification", "Terminal", "HashId",
              })
         Check($"tool present {expected}", names.Contains(expected));
+    var allNames = ToolDispatcher.ToolDefinitions()
+        .Select(t => t!["name"]!.GetValue<string>()).ToHashSet();
+    Check("tool definitions include Process and Registry",
+        allNames.Contains("Process") && allNames.Contains("Registry"));
+    Check("excluded tools hidden case-insensitively",
+        !names.Contains("Process") && !names.Contains("Registry"));
 
     // FileSystem round trip + missing path body convention
     var file = Path.Combine(tmp.FullName, "a.txt");
@@ -90,11 +97,11 @@ try
     File.WriteAllText(file, "hello world");
     var read = await dispatcher.CallAsync("FileSystem", new JsonObject
     { ["mode"] = "read", ["path"] = file });
-    Check("filesystem read", read.PlainText() == "hello world");
+    Check("filesystem read", read.PlainText().Contains("hello world") && read.PlainText().Contains("File:"), read.PlainText());
     var missing = await dispatcher.CallAsync("FileSystem", new JsonObject
     { ["mode"] = "read", ["path"] = Path.Combine(tmp.FullName, "nope.txt") });
     Check("filesystem missing body",
-        missing.PlainText().StartsWith("Error: Path not found:"));
+        missing.PlainText().StartsWith("Error: File not found:"), missing.PlainText());
 
     // PowerShell execution
     var ps = await dispatcher.CallAsync("PowerShell", new JsonObject
@@ -128,8 +135,10 @@ try
     });
     var results = JsonNode.Parse(batch.PlainText())!["results"]!.AsArray();
     Check("batch step0 ok", results[0]!["status"]!.GetValue<string>() == "ok");
-    Check("batch step1 expect_failed",
-        results[1]!["status"]!.GetValue<string>() == "expect_failed");
+    Check("batch step1 expect mismatch is error",
+        results[1]!["status"]!.GetValue<string>() == "error" &&
+        results[1]!["error"]!["code"]!.GetValue<string>() ==
+        "EXPECT_MISMATCH");
     Check("batch step2 skipped",
         results[2]!["status"]!.GetValue<string>() == "skipped");
 
@@ -222,6 +231,11 @@ finally
 {
     try { tmp.Delete(recursive: true); } catch { }
 }
+
+failures += CoreTests.Run();
+failures += SystemTests.Run();
+failures += DesktopTests.Run();
+failures += ControlTests.Run();
 
 Console.WriteLine(failures == 0 ? "ALL TESTS PASSED" : $"{failures} FAILURES");
 return failures;

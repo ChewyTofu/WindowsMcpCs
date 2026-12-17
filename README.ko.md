@@ -17,25 +17,39 @@ src\WindowsMcpCs\bin\Release\net10.0-windows\windows-mcp-cs.exe serve
 ```
 
 - `serve [--config <경로>] [--port <n>] [--host <h>]`: MCP 서버 실행.
-  기본값은 config 파일에서 가져옵니다.
-- `auth [--force]`: 인증 키 발급/재발급. 값은 출력하지 않습니다.
+  기본값은 config 파일에서 가져옵니다. 전송 방식은 config/CLI대로
+  `stdio`, `sse`, `streamable-http`를 지원하고, TLS·stateless·OAuth·
+  IP 허용 목록·CORS·TrustedHost 설정도 Python 포크와 같은 의미입니다.
+  비루프백 주소에 인증 없이 바인딩하면 시작을 거부합니다
+  (`--allow-insecure-remote`로만 허용).
+- `auth [--force]`: Python 포크와 같은 방식으로 인증 키를 발급하고
+  키와 클라이언트 설정 JSON을 출력합니다. config의 서버 설정을
+  다시 쓰므로 실행 전에 확인하십시오.
+- `install`/`uninstall`: Python 포크와 같은 클라이언트 등록 명령입니다.
 
-엔드포인트는 `POST /mcp`(Streamable HTTP JSON-RPC)와
+HTTP 엔드포인트는 `/mcp`(Streamable HTTP/SSE JSON-RPC)와
 바이너리 전송 `/files`, `/files/batch/upload`, `/files/batch/download`이며,
-기존 VM 클라이언트와 와이어 호환입니다.
+기존 VM 클라이언트와 와이어 호환입니다. `/files`도 파일마다
+`FileSystem.read`/`FileSystem.write` 인가를 거칩니다.
 
 ## 도구
 
-기존 21개 도구(ControlStatus, Batch, App, DisplayInventory, PowerShell,
+기존 도구 전부(ControlStatus, Batch, App, DisplayInventory, PowerShell,
 FileSystem, Snapshot, Screenshot, Click, Type, Scroll, Move, Shortcut,
 Wait, WaitFor, Scrape, MultiSelect, MultiEdit, Clipboard, Notification,
-Terminal)에 해시 도구 `HashId`가 모듈(`src/HashId`)로 추가됐습니다.
+Terminal, Process, Registry)에 해시 도구 `HashId`가 모듈(`src/HashId`)로
+추가됐습니다. Process/Registry는 현재 config에서 제외돼 있어 목록에
+나오지 않으며, 제외를 풀면 동작합니다.
 GUI에는 해시 도구를 넣지 않았습니다.
 
-도구 의미는 Python 포크 원본을 따릅니다. 예를 들어 Terminal의
-`name`이 곧 `session_id`이고, WaitFor 조건은 문서화된 다섯 개
-(text_exists, active_window, element_exists, element_enabled,
-focused_element)만 받습니다.
+도구 의미·기본값·반환 문구·오류 코드는 Python 포크 원본을 그대로
+따릅니다. 예를 들어 Terminal의 `name`이 곧 `session_id`이고, WaitFor
+조건은 문서화된 다섯 개(text_exists, active_window, element_exists,
+element_enabled, focused_element)만 받으며, Click/Type의 `label`은
+마지막 Snapshot이 부여한 정수 id이고, Snapshot/Screenshot의 `region`은
+`[left, top, right, bottom]`, `display`는 인덱스 배열입니다. Batch의
+`expect`·절단·timeout 종료 보고, FileSystem의 줄 단위 읽기·Desktop
+기준 상대 경로, Scrape의 SSRF 차단과 untrusted 울타리도 원본대로입니다.
 
 해시 도구의 등록 파일 위치는 config의 `[hash_id] registry_root` 또는
 호출 인자 `registry_root`로 지정합니다. 읽기 명령
@@ -46,24 +60,32 @@ focused_element)만 받습니다.
 
 Python 포크와 같은 모양입니다. 잎 키(예: `FileSystem.write`),
 `allow`/`allow+control`/`ask`/`ask+control`/`deny`, 규칙 없음은 거부,
-`Terminal.start/send`는 `PowerShell` 규칙을 따르고, Batch 단계마다
-인가가 적용됩니다. `ask`는 로컬 승인 창을 띄우며 시간 초과는 승인이
-아닙니다. config는 호출마다 다시 읽고, 읽을 수 없으면 닫힌 쪽으로
-실패합니다.
+부모 규칙은 잎으로 확장되고, 규칙별 `delay_seconds`/
+`approval_timeout_seconds`/`on_timeout`를 지원합니다.
+`Terminal.start/send`는 `PowerShell` 규칙이 있을 때 그 규칙을 따르고,
+Batch 단계마다 인가가 적용됩니다. `ask` 승인 창이 열려 있는 동안에는
+ControlStatus 외 호출이 거부되고, 승인 창은 마스킹된 인자를 보여주며
+Enter로 승인되지 않습니다. 인가 설정은 호출마다 다시 읽고, 파일이
+사라지거나 깨지면 닫힌 쪽으로 실패합니다.
+
+데스크톱 제어 소유권도 원본대로입니다: 상태 기계
+(disabled/unavailable/user/ready/ai/takeover_pending), 동의 카운트다운
+(기본 10초), 물리 입력 억제와 Ctrl+Alt+Shift+Backspace 회수, 입력
+원장, 오버레이 표시, Batch 동안 소유권 유지, `[control]` 설정
+(enabled/idle_timeout_seconds/consent_countdown_seconds).
 
 ## 알려진 차이 (Python 포크 대비)
 
-- 데스크톱 제어 동의 오버레이/카운트다운과 가상 데스크톱(VDM) 처리는
-  재현하지 않았습니다. 제어 소유권은 바깥 호출이 끝나면 즉시 해제됩니다.
-- Terminal 보이는 미러/대화형 창은 재현하지 않았습니다.
-  `visible=true`는 숨김 실행임을 결과에 명시합니다.
-- Snapshot의 주석(annotation) 이미지와 DOM 수집은 재현하지 않았습니다.
-  UI 트리와 스크린샷은 제공합니다.
 - config GUI는 아직 이 솔루션이 아니라 기존 Windows-MCP의
   `tools/WindowsMcpConfigGui`를 씁니다. config 파일 형식이 같아서
   그대로 동작합니다.
-- Registry/Process 도구는 기존 config에서 제외돼 있어 구현하지 않았습니다.
-  제외를 풀어도 도구가 없으므로 알 수 없는 도구로 거부됩니다.
+- 오버레이/캡처 플래시의 렌더링은 원본보다 단순합니다. 상태·동의·
+  억제·회수 같은 행동 의미는 원본대로입니다.
+- Firefox IA2 DOM 폴백은 재현하지 않았습니다. Chromium 계열 DOM과
+  UIA 트리는 제공합니다.
+- 퍼지 매칭(App 실행/전환, Process 목록)은 원본 라이브러리와 점수가
+  완전히 같지 않을 수 있는 근사 구현입니다.
+- `HashId` 도구는 Python 포크에 없는 의도적 추가입니다.
 
 ## 테스트
 
