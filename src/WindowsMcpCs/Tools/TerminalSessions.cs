@@ -147,8 +147,17 @@ internal sealed class TerminalSessions
         {
             if (_sessions.TryGetValue(sessionId, out var existing) &&
                 !existing.Proc.HasExited)
+            {
+                if (existing.Helper is { HasExited: true } deadHelper)
+                    throw new ArgumentException(
+                        $"terminal session {PyText.Repr(sessionId)} is broken: " +
+                        $"its interactive console helper has exited " +
+                        $"(exit code {deadHelper.ExitCode}) while the shell " +
+                        "is still running, so send cannot reach it; close " +
+                        "the session (mode='close') and then start it again");
                 throw new ArgumentException(
                     $"terminal session {PyText.Repr(sessionId)} is already running");
+            }
             var interactive = visibleValue && windowModeKey == "interactive";
             var (file, args) = shellKey == "powershell"
                 ? ("powershell.exe",
@@ -461,7 +470,9 @@ internal sealed class TerminalSessions
             throw new ArgumentException(
                 $"interactive console helper for session " +
                 $"{PyText.Repr(session.Id)} has exited " +
-                $"(exit code {helper.ExitCode}); close and restart the session");
+                $"(exit code {helper.ExitCode}); the shell may still be " +
+                "running but send cannot reach it; close the session " +
+                "(mode='close') and then start it again");
         var target = session.Helper ?? session.Proc;
         var bytes = Utf8NoBom.GetBytes(command + "\n");
         target.Stdin!.Write(bytes, 0, bytes.Length);
@@ -484,19 +495,30 @@ internal sealed class TerminalSessions
     public static JsonObject Status(Session session)
     {
         var exitCode = session.Proc.ExitCode;
+        var helperExitCode = session.Helper?.ExitCode;
         return new JsonObject
         {
             ["session_id"] = session.Id,
             ["shell"] = session.Shell,
             ["cwd"] = session.Cwd,
             ["pid"] = session.Proc.Pid,
-            ["alive"] = exitCode == null,
+            // alive means the session can still be driven: an
+            // interactive shell whose console helper died is not
+            // alive even though the shell process still runs.
+            ["alive"] = exitCode == null &&
+                (session.Helper == null || helperExitCode == null),
             ["exit_code"] = exitCode == null ? null : JsonValue.Create(exitCode.Value),
             ["created_at"] = session.CreatedAt,
             ["visible"] = session.Visible,
             ["window_mode"] = session.WindowMode,
             ["viewer_pid"] = session.Viewer == null
                 ? null : JsonValue.Create(session.Viewer.Pid),
+            ["helper_pid"] = session.Helper == null
+                ? null : JsonValue.Create(session.Helper.Pid),
+            ["helper_alive"] = session.Helper == null
+                ? null : JsonValue.Create(helperExitCode == null),
+            ["helper_exit_code"] = helperExitCode == null
+                ? null : JsonValue.Create(helperExitCode.Value),
             ["output_offset"] = session.TotalOffset,
             ["read_cursor"] = session.ReadCursor,
         };
@@ -527,6 +549,7 @@ internal sealed class TerminalSessions
             while (DateTimeOffset.Now < deadline)
             {
                 if (session.Proc.HasExited) break;
+                if (session.Helper is { HasExited: true }) break;
                 if (session.TotalOffset > startOffset &&
                     DateTimeOffset.Now - session.LastOutputAt >=
                         TimeSpan.FromSeconds(QuietSeconds))

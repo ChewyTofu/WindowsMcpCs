@@ -312,6 +312,55 @@ try
     await dispatcher.CallAsync("Terminal", new JsonObject
     { ["mode"] = "close", ["session_id"] = "cs-interactive-check" });
 
+    // Dead interactive helper: the shell can outlive its console helper,
+    // and then send cannot reach it. Status must not report such a
+    // session as alive, and the errors must name the recovery (close,
+    // then start again). Direct TerminalSessions use so close is not
+    // blocked by this config's missing Terminal.close rule.
+    var deadHelperSessions = new TerminalSessions();
+    var deadHelper = deadHelperSessions.Start(
+        "cmd", null, "cs-dead-helper", windowMode: "interactive");
+    await Task.Delay(1500);
+    var helperPid = TerminalSessions.Status(deadHelper)["helper_pid"]!
+        .GetValue<int>();
+    using (var helperProc = Process.GetProcessById(helperPid))
+    {
+        helperProc.Kill();
+        await helperProc.WaitForExitAsync();
+    }
+    await Task.Delay(300);
+    var deadStatus = TerminalSessions.Status(deadHelper);
+    Check("terminal dead helper not alive",
+        deadStatus["alive"]!.GetValue<bool>() == false &&
+        deadStatus["helper_alive"]!.GetValue<bool>() == false,
+        deadStatus.ToJsonString());
+    var deadSendError = "";
+    try { TerminalSessions.Write(deadHelper, "echo nope"); }
+    catch (ArgumentException ex) { deadSendError = ex.Message; }
+    Check("terminal dead helper send names recovery",
+        deadSendError.Contains("helper") && deadSendError.Contains("close"),
+        deadSendError);
+    var deadDupError = "";
+    try
+    {
+        deadHelperSessions.Start(
+            "cmd", null, "cs-dead-helper", windowMode: "interactive");
+    }
+    catch (ArgumentException ex) { deadDupError = ex.Message; }
+    Check("terminal dead helper duplicate start names recovery",
+        deadDupError.Contains("helper") && deadDupError.Contains("close"),
+        deadDupError);
+    deadHelperSessions.Close("cs-dead-helper");
+    var revived = deadHelperSessions.Start(
+        "cmd", null, "cs-dead-helper", windowMode: "interactive");
+    await Task.Delay(1500);
+    var revivedStatus = TerminalSessions.Status(revived);
+    Check("terminal dead helper close then start revives",
+        revivedStatus["alive"]!.GetValue<bool>() &&
+        revivedStatus["helper_alive"]!.GetValue<bool>(),
+        revivedStatus.ToJsonString());
+    deadHelperSessions.Close("cs-dead-helper");
+
     // WaitFor: original five conditions, aliases, validation wording.
     Check("waitfor alias focused",
         SystemTools.NormalizeWaitForCondition("focused", null, null, 10, 0.25)

@@ -69,3 +69,14 @@
 또 매 `send` 주입 전에 입력 큐를 비우고 현재 프롬프트 줄을 지워 오염을 막습니다.
 단점: 사용자가 쳐 두었지만 아직 제출하지 않은 입력은 에이전트 명령 전에 삭제됩니다.
 서버를 재시작하기 전에는 실행 중인 서버에 이 수정이 적용되지 않습니다.
+
+## interactive 세션의 helper가 죽어 send가 실패함
+
+2026-12-18에 확인된 문제: interactive 세션 `client-build`가 목록에서 `alive=true`로 보였지만 `send`는 interactive console helper가 종료됐다는 오류(exit code 2)로 실패했습니다.
+interactive 세션은 셸 프로세스와, 그 콘솔에 붙어 키 입력을 주입하는 helper 프로세스 두 개로 이뤄집니다.
+helper만 죽으면 셸 창은 남아 있어도 에이전트 명령이 닿지 않습니다.
+원인은 상태 보고가 셸 생존만 `alive`로 보고하고 helper 상태를 보고하지 않은 것이었습니다.
+지금은 helper가 죽은 interactive 세션을 `alive=false`, `helper_alive=false`, `helper_exit_code`로 보고하고, `send`와 같은 이름의 중복 `start` 오류도 복구 방법을 안내합니다.
+복구 절차는 그 세션을 `close`로 닫고 같은 이름으로 다시 `start`하는 것입니다.
+셸 상태(cwd, 환경변수)는 새 세션으로 이어지지 않으므로 필요한 폴더와 환경은 다시 설정합니다.
+서버를 재시작하기 전에는 실행 중인 서버에 이 수정이 적용되지 않으며, 재시작 전에는 `send` 오류 문구로 판별해 같은 복구 절차를 씁니다.

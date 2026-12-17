@@ -69,3 +69,14 @@ Interactive and mirror windows now open without activation so focus stays put.
 Before every `send` injection the input queue is flushed and the current prompt line is cleared.
 Downside: input the person typed but had not submitted yet is deleted before the agent command runs.
 The fix does not apply to a running server until it is restarted.
+
+## Interactive session helper died and send fails
+
+Confirmed 2026-12-18: the interactive session `client-build` showed `alive=true` in the list, but `send` failed with an error that the interactive console helper had exited (exit code 2).
+An interactive session is two processes: the shell, and a helper attached to its console that injects key input.
+If only the helper dies, the shell window remains but agent commands cannot reach it.
+The cause was status reporting only shell survival as `alive`, with no helper state.
+A dead-helper interactive session now reports `alive=false`, `helper_alive=false`, and `helper_exit_code`, and the `send` and duplicate-`start` errors name the recovery.
+Recovery is to `close` that session and `start` it again under the same name.
+Shell state (cwd, environment variables) does not carry into the new session, so set the folder and environment again.
+The fix does not apply to a running server until it is restarted; before that, identify the state from the `send` error wording and use the same recovery.
