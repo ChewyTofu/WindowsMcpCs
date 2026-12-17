@@ -6,8 +6,8 @@
 
 > Audience: this document is for users.
 
-A C# MCP server providing PC desktop tools and command execution.
-The old Python Windows-MCP repository will be deleted, and this repository replaces it.
+This project is an MCP server that ports the Python implementation of its upstream, [CursorTouch/Windows-MCP](https://github.com/CursorTouch/Windows-MCP), to C# and carries it forward.
+It keeps the original project's tools and behavior while providing PC desktop tools and command execution.
 It reads the existing `%USERPROFILE%\.windows-mcp\config.toml`, so transport, host, port, auth key, tool excludes, and authorization modes carry over unchanged.
 For the connection setup, refer to [local-connection-log.md](https://github.com/ChewyTofu/muse-local-setup-log/blob/main/GenDocs/local-connection-log.md).
 This document does not repeat that procedure.

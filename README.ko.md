@@ -6,8 +6,8 @@
 
 > 대상: 사용자용 문서입니다.
 
-PC 데스크톱 도구와 명령 실행을 제공하는 C# MCP 서버입니다.
-Python으로 만든 옛 Windows-MCP 저장소는 삭제될 예정이며, 이 저장소가 그 자리를 대체합니다.
+이 프로젝트는 upstream인 [CursorTouch/Windows-MCP](https://github.com/CursorTouch/Windows-MCP)의 Python 구현을 C#으로 포팅해 이어가는 MCP 서버입니다.
+원래 프로젝트의 도구와 동작을 이어가면서 PC 데스크톱 도구와 명령 실행을 제공합니다.
 기존 `%USERPROFILE%\.windows-mcp\config.toml`을 그대로 읽으므로 전송 방식, 호스트, 포트, 인증 키, 도구 제외, 인가 모드가 유지됩니다.
 연결 과정은 [local-connection-log.ko.md](https://github.com/ChewyTofu/muse-local-setup-log/blob/main/GenDocs/local-connection-log.ko.md)를 참고하세요.
 이 문서는 그 과정을 반복하지 않습니다.
