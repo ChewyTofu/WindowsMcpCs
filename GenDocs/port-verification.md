@@ -110,8 +110,8 @@ Restart the server with the new code, then check.
 - Change one authorization rule, check that it applies to the next call without a restart, and restore it.
 - Check the `ask` approval prompt and `/files` single and bundle upload/download hash matches.
 - Check the console log's English sentences, argument separators, boxes, color, and `NO_COLOR`.
-- Check that the config ACL lets the restricted `muse` account read only.
-  If it does not yet, do not report completion.
+- Check that the config ACL lets the restricted `muse` account read and write the config.
+  It is not made read-only because the config GUI must save it as `muse`.
 
 ## Adding a Tool or Mode
 

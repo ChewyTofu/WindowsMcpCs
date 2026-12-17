@@ -53,6 +53,9 @@
 - 서버 교체와 재시작은 사용자가 합니다.
   실행 중인 서버가 exe를 잠그면 Release 빌드 복사 실패를 컴파일 오류와 구분해 보고합니다.
 - push는 사용자가 합니다.
+- 실제 config는 제한 계정 `muse`에게 읽기 전용으로 만들지 않습니다.
+  config GUI가 `muse` 계정으로 실행돼 config를 저장해야 하므로, 읽기 전용이면 GUI 저장이 막힙니다.
+- 해시 등록 위치는 config의 `[hash_id] registry_root`에 설정합니다.
 
 ## upstream 커밋 반영 절차
 
@@ -79,11 +82,3 @@ upstream 반영, 도구·모드 추가, 권한·config 구조 변경 뒤에는 [
 
 커밋 전 확인 항목은 [검증 체크리스트](GenDocs/verification-checklist.ko.md)를 따릅니다.
 항목은 그 문서에만 적고 여기에 중복해 나열하지 않습니다.
-
-## 미결
-
-- 실제 config인 `C:\Users\Muse\.windows-mcp\config.toml`(제한 계정 `muse`의 `%USERPROFILE%` 아래)을 그 계정에게 읽기 전용으로 만들지는 사용자가 아직 결정하지 않았습니다.
-  현재는 상속된 FullControl이 있어 `muse`가 이 파일을 고칠 수 있습니다.
-  결정 전에는 임의로 ACL을 바꾸지 않고, 검증 문서의 읽기 전용 항목을 통과로 보고하지 않습니다.
-- config에 `[hash_id] registry_root`를 넣을지는 아직 결정하지 않았습니다.
-  결정 전에는 라이브 config에 임의로 추가하지 않고, 호출 인자 `registry_root`로 지정합니다.

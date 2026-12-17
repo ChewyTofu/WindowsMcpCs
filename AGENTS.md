@@ -53,6 +53,9 @@
 - Replacing and restarting the server is the user's step.
   If the running server locks the exe, report the Release build copy failure separately from compile errors.
 - The user pushes.
+- The real config is not made read-only for the restricted `muse` account.
+  The config GUI runs as `muse` and must save the config, so read-only would block GUI saves.
+- The hash registry location is set in `[hash_id] registry_root` in the config.
 
 ## Upstream commit procedure
 
@@ -80,10 +83,3 @@ Do not judge success from related tests alone.
 Pre-commit checks follow the [verification checklist](GenDocs/verification-checklist.md).
 The items live only in that document; do not duplicate them here.
 
-## Open items
-
-- Whether to make the real config, `C:\Users\Muse\.windows-mcp\config.toml` (under the restricted `muse` account's `%USERPROFILE%`), read-only for that account is still undecided.
-  It currently has inherited FullControl, so `muse` can edit the file.
-  Before a decision, do not change the ACL arbitrarily and do not report the verification document's read-only item as passing.
-- Whether to put `[hash_id] registry_root` in the config is still undecided.
-  Before a decision, do not add it to the live config arbitrarily; pass `registry_root` as a call argument.
