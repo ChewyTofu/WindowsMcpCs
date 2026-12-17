@@ -418,10 +418,9 @@ internal sealed class MainForm : Form
                 Text = tool, Appearance = Appearance.Button, AutoSize = false,
                 Dock = DockStyle.Fill, Height = 26, MinimumSize = new Size(0, 26),
                 Font = new Font("Segoe UI", 9),
-                TextAlign = ContentAlignment.MiddleCenter, UseVisualStyleBackColor = false,
+                TextAlign = ContentAlignment.MiddleCenter,
                 Checked = true, Margin = new Padding(0, 2, 6, 2), Tag = "toolToggle",
             };
-            box.CheckedChanged += (_, _) => StyleToggleButton(box);
             StyleToggleButton(box);
             _toolBoxes[tool] = box;
             grid.Controls.Add(box, index % ToolToggleColumns, index / ToolToggleColumns);
@@ -430,8 +429,19 @@ internal sealed class MainForm : Form
         return grid;
     }
 
+    // Every toggle button (tool boxes, Allow, Enabled, Show key) must
+    // restyle when Checked flips: BackColor and the hover/down colors
+    // depend on the checked state, so styling only once at theme time
+    // leaves the hover color of the previous state behind (a checked
+    // button fading to the unchecked hover color, or vice versa).
+    private static void ToggleCheckedChanged(object? sender, EventArgs e)
+    {
+        if (sender is CheckBox box) StyleToggleButton(box);
+    }
+
     private static void StyleToggleButton(CheckBox box)
     {
+        box.UseVisualStyleBackColor = false;
         box.FlatStyle = FlatStyle.Flat;
         box.BackColor = box.Checked ? AccentColor : Color.FromArgb(43, 49, 62);
         box.ForeColor = TextColor;
@@ -1295,7 +1305,7 @@ internal sealed class MainForm : Form
             new StringFormat { LineAlignment = StringAlignment.Center });
     }
 
-    private static void ApplyDarkTheme(Control root)
+    internal static void ApplyDarkTheme(Control root)
     {
         root.BackColor = BackgroundColor;
         root.ForeColor = TextColor;
@@ -1318,6 +1328,8 @@ internal sealed class MainForm : Form
                 checkBox.Font = checkBox.Tag as string == "toolToggle"
                     ? new Font("Segoe UI", 9, FontStyle.Bold)
                     : new Font("Segoe UI", 10, FontStyle.Bold);
+                checkBox.CheckedChanged -= ToggleCheckedChanged;
+                checkBox.CheckedChanged += ToggleCheckedChanged;
                 StyleToggleButton(checkBox);
                 break;
             case TextBox textBox:

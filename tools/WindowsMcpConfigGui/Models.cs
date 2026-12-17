@@ -212,11 +212,17 @@ internal static class KnownEntries
     [
         new("GUI control \u2014 App",
         [
-            "App.launch", "App.launch_executable", "App.resize", "App.switch",
+            "App.resize", "App.switch",
         ]),
         new("GUI control",
         [
             "Click", "Type", "Scroll", "Move", "Shortcut", "MultiSelect", "MultiEdit",
+        ]),
+        // Launching an app is not desktop control: these leaves cannot
+        // carry +control, so they stay out of the GUI control groups.
+        new("App launch",
+        [
+            "App.launch", "App.launch_executable",
         ]),
         new("Observation",
         [

@@ -884,7 +884,7 @@ internal static class SelfTest
         string[] groupNames = KnownEntries.Groups.Select(g => g.Name).ToArray();
         foreach (string expected in new[]
                  {
-                     "GUI control \u2014 App", "Command execution",
+                     "GUI control \u2014 App", "App launch", "Command execution",
                      "System \u2014 Terminal", "System \u2014 Process",
                      "System \u2014 Registry", "System \u2014 Clipboard",
                  })
@@ -1097,7 +1097,8 @@ internal static class SelfTest
         if (!KnownEntries.Groups.Select(g => g.Name).SequenceEqual(
                 new[]
                 {
-                    "GUI control \u2014 App", "GUI control", "Observation", "Files",
+                    "GUI control \u2014 App", "GUI control", "App launch",
+                    "Observation", "Files",
                     "Binary files", "Command execution", "System \u2014 Terminal",
                     "System \u2014 Process", "System \u2014 Registry",
                     "System \u2014 Clipboard", "System \u2014 Other",
@@ -1112,9 +1113,39 @@ internal static class SelfTest
                  })
             if (!KnownEntries.CanUseControl(entry))
                 throw new InvalidOperationException($"{entry} should be a GUI control entry.");
-        foreach (string entry in new[] { "App", "App.launch", "PowerShell", "FileSystem.delete", "Clipboard.set", "Snapshot" })
+        foreach (string entry in new[] { "App", "App.launch", "App.launch_executable", "PowerShell", "FileSystem.delete", "Clipboard.set", "Snapshot" })
             if (KnownEntries.CanUseControl(entry))
                 throw new InvalidOperationException($"{entry} should not be a GUI control entry.");
+        if (!KnownEntries.Groups.Single(g => g.Name == "App launch").Entries
+                .SequenceEqual(new[] { "App.launch", "App.launch_executable" }) ||
+            !KnownEntries.Groups.Single(g => g.Name == "GUI control \u2014 App").Entries
+                .SequenceEqual(new[] { "App.resize", "App.switch" }))
+            throw new InvalidOperationException(
+                "App.launch/App.launch_executable must stay out of the GUI control groups.");
+        // Toggle buttons restyle on every Checked flip, not only at
+        // theme time: Allow starts unchecked and Enabled checked, and
+        // both must swap BackColor/hover colors with the state.
+        foreach (bool startChecked in new[] { false, true })
+        {
+            var toggle = new CheckBox
+            {
+                Text = "Allow", Appearance = Appearance.Button,
+                Checked = startChecked,
+            };
+            using var host = new Panel();
+            host.Controls.Add(toggle);
+            MainForm.ApplyDarkTheme(host);
+            toggle.Checked = !startChecked;
+            var expectedHover = toggle.Checked
+                ? Color.FromArgb(88, 132, 214) : Color.FromArgb(54, 61, 76);
+            var expectedBack = toggle.Checked
+                ? Color.FromArgb(72, 116, 196) : Color.FromArgb(43, 49, 62);
+            if (toggle.UseVisualStyleBackColor ||
+                toggle.FlatAppearance.MouseOverBackColor != expectedHover ||
+                toggle.BackColor != expectedBack)
+                throw new InvalidOperationException(
+                    $"Toggle hover/back color did not follow Checked={toggle.Checked}.");
+        }
         if (KnownEntries.Canonical("Files download") != "FileSystem.read" ||
             KnownEntries.Canonical("Files upload") != "FileSystem.write" ||
             KnownEntries.All.Contains("Files download") ||
