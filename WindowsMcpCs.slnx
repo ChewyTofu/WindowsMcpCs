@@ -15,4 +15,22 @@
     <File Path="AGENTS.ko.md" />
     <File Path="AGENTS.md" />
   </Folder>
+  <Folder Name="/GenDocs/">
+    <File Path="GenDocs/windows-mcp-config-gui.ko.md" />
+    <File Path="GenDocs/windows-mcp-config-gui.md" />
+    <File Path="GenDocs/port-verification.ko.md" />
+    <File Path="GenDocs/port-verification.md" />
+    <File Path="GenDocs/upstream-log.ko.md" />
+    <File Path="GenDocs/upstream-log.md" />
+    <File Path="GenDocs/verification-checklist.ko.md" />
+    <File Path="GenDocs/verification-checklist.md" />
+  </Folder>
+  <Folder Name="/GenDocs/images/">
+    <File Path="GenDocs/images/config-gui-authorization.png" />
+    <File Path="GenDocs/images/config-gui-server.png" />
+  </Folder>
+  <Folder Name="/GenDocs/troubleshooting/">
+    <File Path="GenDocs/troubleshooting/windows-mcp.ko.md" />
+    <File Path="GenDocs/troubleshooting/windows-mcp.md" />
+  </Folder>
 </Solution>

@@ -1,0 +1,38 @@
+# Troubleshooting
+
+[한국어](windows-mcp.ko.md)
+
+> This project was built 100% by AI.
+
+> Audience: this document is for agents.
+
+This records only confirmed problems, their causes, and workarounds.
+Verification procedure is in [Port verification](../port-verification.md).
+
+## Window capture
+
+When several windows share a title, do not pick the capture target by title alone.
+Specify `Screenshot`'s `window_hwnd` and `pid` together.
+A minimized window is not silently restored; it errors unless `restore_minimized` is explicit.
+
+Confirmed on 2026-12-18: passing `pid` as an integer to `Screenshot` still returned `pid must be an integer`, and an integer `window_hwnd` likewise returned `window_hwnd must be an integer`.
+Both a Batch step and a direct call failed the same way.
+The cause is not yet established, so do not report it as fixed.
+Work around it by naming the target with `window_title` or `process_name`, or capture the full screen.
+
+## Server does not start
+
+If port 8000 is already in use, startup is refused with `Failed to bind to address http://[::]:8000: address already in use`.
+Two servers cannot share one port.
+Stop the existing server, then start again.
+
+A hidden or detached launch with no visible console window is refused as a background run.
+The default is `allow_background = false`.
+To run in the background, turn on Background run in the config GUI Server tab, save, and restart.
+
+## Release build copy failure
+
+While the server is running, `windows-mcp-cs.exe` is locked and the Release build fails at the copy step (MSB3026).
+That is not a compile error.
+Stop the server and build again.
+Replacing and restarting the server is the user's step.

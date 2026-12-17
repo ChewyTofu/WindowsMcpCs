@@ -1,33 +1,91 @@
-# AGENTS
+# AGENTS.ko.md
 
 [English](AGENTS.md)
 
-> 대상: 에이전트용 문서입니다.
 > 이 프로젝트는 100% AI가 만들었습니다.
+
+> 대상: 에이전트용 문서입니다.
 
 ## 공통 규칙
 
-작업 전에 muse-local-setup-log의 `AGENTS.ko.md`,
-`GenDocs/work-rules.ko.md`, 이 문서를 실제로 읽어라.
-공통 문서 규칙과 작업 규칙은 그쪽이 원본이다.
+- 최상위 작업 규칙은 [작업 규칙](https://github.com/ChewyTofu/muse-local-setup-log/blob/main/GenDocs/work-rules.ko.md)입니다.
+- 공통 문서 규칙과 공통 git 규칙은 [muse-local-setup-log AGENTS.ko.md](https://github.com/ChewyTofu/muse-local-setup-log/blob/main/AGENTS.ko.md)를 참조합니다.
+  git 규칙은 그 문서의 Git 절입니다.
+- 이 저장소는 최상위 규칙을 따르고, 아래에는 이 저장소 고유 규칙만 따로 추가로 적습니다.
+  고유 규칙이 최상위 규칙과 충돌하면 최상위 규칙을 우선합니다.
+- 공통 규칙을 이 문서에 복사하지 않습니다.
+- 작업 전에 muse-local-setup-log의 `AGENTS.ko.md`, `GenDocs/work-rules.ko.md`, 이 문서를 실제로 읽습니다.
 
-## 이 저장소
+## 이 프로젝트의 구조
 
-- `src/WindowsMcpCs`: MCP 서버 본체. `Mcp/`(디스패처·Batch·도구 정의),
-  `Tools/`(도구 구현), `Authorization/`(config·인가), `Desktop/`(Win32·
-  스크린샷·UIA), `Files/`(/files 전송)로 모듈과 폴더를 나눈다.
-- `src/HashId`: 해시 도구 모듈. 서버와 코드가 섞이지 않게 별도
-  프로젝트로 유지하고, GUI에 넣지 않는다.
-- `tools/WindowsMcpConfigGui`: config GUI. 해시 도구는 넣지 않는다.
-- `tests/WindowsMcpCs.Tests`: 외부 패키지 없는 테스트 러너.
-- 도구 설명과 스키마 원본은 `src/WindowsMcpCs/Mcp/tool-definitions.json`
-  이며, 기존 Python 서버의 tools/list에서 가져왔다. 도구를 바꾸면
-  설명에 예시를 포함해 사전 지식 없이 쓸 수 있게 고쳐라.
-- 경로는 하드코딩하지 않는다. config 경로, 포트, 해시 등록 위치는
-  인자나 config에서 가져온다.
-- 기존 Python Windows-MCP 저장소는 유지·보수 대상이며, 이 저장소가
-  교체본이다. 서버 교체와 재시작은 사용자가 한다.
-- push는 사용자가 한다.
-- 도구 의미의 원본은 Python 포크의 `src/windows_mcp/tools/`이다.
-  새로 구현하면서 모드·조건·반환 필드를 지어내지 말고 원본과 대조해라.
-  (예: Terminal `name` = `session_id`, WaitFor 조건 다섯 개)
+- 이 저장소는 Python Windows-MCP 포크를 C#으로 교체한 저장소입니다.
+  기존 Python 저장소는 유지·보수 대상이며, 도구 의미의 원본은 Python 포크의 `src/windows_mcp/`입니다.
+  새로 구현하면서 모드·조건·반환 필드를 지어내지 말고 원본과 대조합니다.
+  예를 들어 Terminal `name`이 곧 `session_id`이고, WaitFor 조건은 문서화된 다섯 개만 받습니다.
+- `src/WindowsMcpCs`: MCP 서버 본체입니다.
+  `Mcp/`(디스패처·Batch·도구 정의), `Tools/`(도구 구현), `Authorization/`(config·인가), `Desktop/`(Win32·스크린샷·UIA), `Files/`(`/files` 전송)로 모듈과 폴더를 나눕니다.
+- `src/HashId`: 해시 도구 모듈입니다.
+  서버와 코드가 섞이지 않게 별도 프로젝트로 유지하고, GUI에 넣지 않습니다.
+- `tools/WindowsMcpConfigGui`: config GUI입니다.
+  해시 도구는 넣지 않습니다.
+- `tests/WindowsMcpCs.Tests`: 외부 패키지 없는 테스트 러너입니다.
+- 사용자 문서는 루트 `README.ko.md`가 원본이고 `README.md`가 영어판입니다.
+- 생성·주제 문서는 `GenDocs/`에 두고, 문제 해결 문서는 `GenDocs/troubleshooting/`에 둡니다.
+- GUI 문서는 `GenDocs/windows-mcp-config-gui.ko.md`와 `windows-mcp-config-gui.md`에 둡니다.
+- 포팅 검증 절차는 `GenDocs/port-verification.ko.md`와 `port-verification.md`에 둡니다.
+- upstream 반영 기록은 `GenDocs/upstream-log.ko.md`와 `upstream-log.md`에 둡니다.
+- 확인된 문제의 원인과 우회는 `GenDocs/troubleshooting/windows-mcp.ko.md`와 `windows-mcp.md`에 둡니다.
+- 이 저장소 고유의 커밋 전 확인 항목은 `GenDocs/verification-checklist.ko.md`와 `verification-checklist.md`에 둡니다.
+- 문서와 프로젝트 등록은 `WindowsMcpCs.slnx`입니다.
+- 새 Markdown 문서는 README 문서 목록과 `WindowsMcpCs.slnx`에 함께 등록합니다.
+  솔루션에서는 실제 경로와 같은 폴더(예: `/GenDocs/`)에 둡니다.
+  루트 문서만 `/Solution Items/`에 둡니다.
+- 도구 설명과 스키마 원본은 `src/WindowsMcpCs/Mcp/tool-definitions.json`이며, 기존 Python 서버의 `tools/list`에서 가져왔습니다.
+  도구를 바꾸면 설명에 예시를 포함해 사전 지식 없이 쓸 수 있게 고칩니다.
+- 경로는 하드코딩하지 않습니다.
+  config 경로, 포트, 해시 등록 위치는 인자나 config에서 가져옵니다.
+
+## 작업 경계
+
+- 서버는 제한 Windows 계정 `muse`로 실행되는 것을 전제로 합니다.
+- 실제 config를 통째로 다시 쓰지 않습니다.
+- 바꾸라고 한 키만 바꾸고 나머지 섹션과 키는 그대로 보존합니다.
+- auth key 값은 출력하거나 문서에 적지 않습니다.
+- 백그라운드 실행 허용 기본값은 `false`입니다.
+  CLI·환경변수 우회를 만들지 않습니다.
+- 서버 교체와 재시작은 사용자가 합니다.
+  실행 중인 서버가 exe를 잠그면 Release 빌드 복사 실패를 컴파일 오류와 구분해 보고합니다.
+- push는 사용자가 합니다.
+
+## upstream 커밋 반영 절차
+
+upstream 커밋은 시간순으로 하나씩, 아래 순서를 건너뛰지 않고 처리합니다.
+반영은 먼저 Python 포크에서 검토하고, 승인된 동작을 이 저장소에 같은 의미로 반영합니다.
+
+1. **코드 검토와 보고**: 커밋 diff를 직접 읽고 필요성, 포크 구조와의 겹침·충돌 위험, 예상 효과를 판단해 보고합니다.
+   보안 검토도 이 단계에서 함께 합니다.
+   악성 코드, 데이터 유출(네트워크·파일 전송), 임의 실행(셸·프로세스·동적 코드 실행), 권한 확대(인증·ACL·도구 노출 범위 변경), 의존성 변경(새 패키지·설치 스크립트·바이너리)을 확인합니다.
+2. **승인**: 보고를 받은 사용자가 승인할 때까지 기다립니다.
+   보고와 승인 전에는 cherry-pick을 시도하지 않습니다.
+3. **적용**: 승인된 커밋만 하나씩 Python 포크에 적용하고, 같은 동작을 이 저장소에 반영합니다.
+4. **테스트와 호환성 확인**: 각 커밋마다 관련 테스트를 실행하고, 포크 기능(인증, `Batch`, `Terminal`, 바이너리 파일 전송과 묶음 전송, 창 캡처, 콘솔 로그, config GUI)이 깨지지 않았는지 확인합니다.
+   승인 후 적용이나 검증이 실패하면 그 지점에서 멈추고 보고합니다.
+5. **기록**: 적용·건너뜀 여부와 이유, 테스트 결과를 `GenDocs/upstream-log.ko.md`와 영어판 `upstream-log.md`에 기록합니다.
+
+## 포팅 검증
+
+Python 원본 반영, 도구·모드 추가, 권한·config 구조 변경 뒤에는 [포팅 검증](GenDocs/port-verification.ko.md) 절차를 전부 확인합니다.
+관련 테스트만 돌리고 통과로 판단하지 않습니다.
+
+## 검증 체크리스트
+
+커밋 전 확인 항목은 [검증 체크리스트](GenDocs/verification-checklist.ko.md)를 따릅니다.
+항목은 그 문서에만 적고 여기에 중복해 나열하지 않습니다.
+
+## 미결
+
+- `C:\Users\Muse\.windows-mcp\config.toml`을 제한 계정 `muse`에게 읽기 전용으로 만들지는 사용자가 아직 결정하지 않았습니다.
+  현재는 상속된 FullControl이 있어 `muse`가 이 파일을 고칠 수 있습니다.
+  결정 전에는 임의로 ACL을 바꾸지 않고, 검증 문서의 읽기 전용 항목을 통과로 보고하지 않습니다.
+- config에 `[hash_id] registry_root`를 넣을지는 아직 결정하지 않았습니다.
+  결정 전에는 라이브 config에 임의로 추가하지 않고, 호출 인자 `registry_root`로 지정합니다.
