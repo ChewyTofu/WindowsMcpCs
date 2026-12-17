@@ -108,6 +108,14 @@ WindowsMcpClient --endpoint https://<호스트>/mcp download-many --manifest-fil
 묶음 전송 목록 파일은 `[{"local_path": "...", "remote_path": "..."}]` 형태입니다.
 도구별 인자의 원본은 `list-tools`가 주는 도구 설명과 `inputSchema`입니다.
 
+인증 포함 동작은 2026-12-18에 실제 서버 바이너리와 임시 config, 더미 키로 띄운
+별도 테스트 인스턴스에서 확인했습니다.
+`list-tools`, `--config` JSON, `call-tool`, `batch`, `upload`, `download`,
+`upload-many`, `download-many`가 모두 성공했고 전송 파일은 sha256이 일치했습니다.
+토큰이 없거나 어긋난 `list-tools`와 토큰 없는 `upload`는 거부됐습니다.
+실행 중인 서버와 실제 토큰의 조합은 확인 범위에 없으며,
+그 확인은 사용자가 환경 변수에 실제 토큰을 설정해야 합니다.
+
 ## 왜 바꿨는지
 
 기존 구조는 도구를 켜고 끄는 수준이었습니다.

@@ -108,6 +108,18 @@ The calls file is a calls array or a `Batch` arguments object.
 A bundle-transfer manifest is `[{"local_path": "...", "remote_path": "..."}]`.
 The source for per-tool arguments is the tool descriptions and `inputSchema` from `list-tools`.
 
+Authenticated operation was verified on 2026-12-18 against a separate test
+instance of the real server binary, started with a throwaway config and a
+dummy key.
+`list-tools`, `--config` JSON, `call-tool`, `batch`, `upload`, `download`,
+`upload-many`, and `download-many` all succeeded, and transferred files
+matched by sha256.
+`list-tools` with no token or a wrong token, and `upload` with no token,
+were rejected.
+The combination of the running server and the real token is outside that
+verified scope; checking it requires the user to set the real token in the
+environment variable.
+
 ## Why it changed
 
 The existing structure could only enable or exclude whole tools.

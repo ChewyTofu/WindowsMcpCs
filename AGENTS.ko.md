@@ -39,6 +39,8 @@
   실행 예시의 원본은 [README 클라이언트 절](README.ko.md#클라이언트)입니다.
   토큰 없이 로컬 서버에 `list-tools`를 보내면 HTTP 401이 정상적인 인증 경계 확인이며,
   이를 피하려고 config에서 키를 꺼내 쓰지 않습니다.
+  인증 포함 전 명령은 임시 config와 더미 키의 테스트 인스턴스로 확인됐고,
+  기록과 확인 범위는 [README 클라이언트 절](README.ko.md#클라이언트)에 있습니다.
 - `tools/WindowsMcpConfigGui`: config GUI입니다.
 - `tests/WindowsMcpCs.Tests`: 외부 패키지 없는 테스트 러너입니다.
 - 사용자 문서는 루트 `README.ko.md`가 원본이고 `README.md`가 영어판입니다.

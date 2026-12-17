@@ -41,6 +41,9 @@
   Run examples live in the [README client section](README.md#client).
   A `list-tools` call to the local server without a token returning HTTP 401 is the
   expected auth-boundary check; do not work around it by extracting the key from the config.
+  All commands with authentication were verified against a test instance with a
+  throwaway config and a dummy key; the record and its scope are in the
+  [README client section](README.md#client).
 - `tools/WindowsMcpConfigGui`: the config GUI.
 - `tests/WindowsMcpCs.Tests`: the test runner with no external packages.
 - The user document original is the root `README.ko.md`; `README.md` is the English edition.
