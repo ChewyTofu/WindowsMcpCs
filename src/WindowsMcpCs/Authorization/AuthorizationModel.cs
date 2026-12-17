@@ -104,7 +104,7 @@ public static partial class AuthorizationModel
             ["HashId"] =
             [
                 "update", "check", "new-id", "get", "define", "expand",
-                "substitute", "assign",
+                "substitute", "assign", "convert", "render",
             ],
         };
 
@@ -149,6 +149,7 @@ public static partial class AuthorizationModel
             ["HashId.define"] = "FileSystem.write",
             ["HashId.substitute"] = "FileSystem.write",
             ["HashId.assign"] = "FileSystem.write",
+            ["HashId.convert"] = "FileSystem.write",
         };
 
     public const string RequiredMode = "Default";

@@ -25,6 +25,8 @@
 - `src/WindowsMcpCs`: the MCP server itself.
   It is split by module and folder into `Mcp/` (dispatcher, Batch, tool definitions), `Tools/` (tool implementations), `Authorization/` (config and authorization), `Desktop/` (Win32, screenshot, UIA), and `Files/` (`/files` transfer).
 - `src/HashId`: the hash tool module.
+  The original document is JSON (`order` plus `sections` keyed by hash), and clean markdown is output with `render`.
+  Body string replacement is written `[[h:hash]]`.
   Keep it a separate project so its code does not mix with the server.
   The hash tool itself has no GUI screen.
   Write commands follow the `FileSystem.write` rule; read commands need no permission setting.

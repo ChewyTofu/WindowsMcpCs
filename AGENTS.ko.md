@@ -25,6 +25,8 @@
 - `src/WindowsMcpCs`: MCP 서버 본체입니다.
   `Mcp/`(디스패처·Batch·도구 정의), `Tools/`(도구 구현), `Authorization/`(config·인가), `Desktop/`(Win32·스크린샷·UIA), `Files/`(`/files` 전송)로 모듈과 폴더를 나눕니다.
 - `src/HashId`: 해시 도구 모듈입니다.
+  원본 문서는 JSON(`order`와 해시 키 `sections`)이고 깔끔한 마크다운은 `render`로 출력합니다.
+  본문 문자열 대체 표기는 `[[h:해시]]`입니다.
   서버와 코드가 섞이지 않게 별도 프로젝트로 유지합니다.
   해시 도구 자체의 화면은 GUI에 넣지 않습니다.
   쓰기 명령 인가는 `FileSystem.write` 규칙을 따르고, 읽기 명령은 권한 설정이 필요 없습니다.

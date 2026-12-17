@@ -33,7 +33,7 @@ public sealed record AuthDecision(bool Allowed, bool NeedsControl,
 public sealed class AuthorizationGate(ServerConfig config)
 {
     private static readonly HashSet<string> HashReadCommands =
-        new(StringComparer.Ordinal) { "check", "get", "expand", "new-id" };
+        new(StringComparer.Ordinal) { "check", "get", "expand", "new-id", "render" };
 
     private readonly object _promptGuard = new();
     private bool _promptOpen;
@@ -55,7 +55,7 @@ public sealed class AuthorizationGate(ServerConfig config)
         if (tool is "Terminal" && mode is "start" or "send")
             return "PowerShell";
         if (tool is "HashId" && mode is "update" or "define" or
-            "substitute" or "assign")
+            "substitute" or "assign" or "convert")
             return "FileSystem.write";
         return mode != null ? $"{tool}.{mode}" : tool;
     }

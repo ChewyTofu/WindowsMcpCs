@@ -367,6 +367,7 @@ finally
     try { tmp.Delete(recursive: true); } catch { }
 }
 
+failures += HashIdTests.Run();
 failures += CoreTests.Run();
 failures += SystemTests.Run();
 failures += DesktopTests.Run();

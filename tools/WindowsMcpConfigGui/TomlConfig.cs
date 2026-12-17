@@ -1150,7 +1150,7 @@ internal static class SelfTest
         if (KnownEntries.Canonical("Files download") != "FileSystem.read" ||
             KnownEntries.Canonical("Files upload") != "FileSystem.write" ||
             KnownEntries.Canonical(
-                "HashId write (update/define/substitute/assign)") !=
+                "HashId write (update/define/substitute/assign/convert)") !=
                 "FileSystem.write" ||
             KnownEntries.All.Contains("Files download") ||
             KnownEntries.All.Contains("Files upload"))

@@ -244,7 +244,7 @@ internal static class KnownEntries
         // binary /files aliases above. Read commands need no rule.
         new("HashId",
         [
-            "HashId write (update/define/substitute/assign)",
+            "HashId write (update/define/substitute/assign/convert)",
         ]),
         // Command execution is one permission shown as ONE row:
         // PowerShell and Terminal.start/send run the same commands
@@ -281,7 +281,7 @@ internal static class KnownEntries
     {
         "Files download" => "FileSystem.read",
         "Files upload" => "FileSystem.write",
-        "HashId write (update/define/substitute/assign)" =>
+        "HashId write (update/define/substitute/assign/convert)" =>
             "FileSystem.write",
         "PowerShell / Terminal.start/send" => "PowerShell",
         _ => entry,

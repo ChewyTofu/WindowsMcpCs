@@ -119,10 +119,12 @@ Process/Registry disappear from the list when put in `[tools] exclude` in the co
 The hash tool itself has no GUI screen.
 The source for the tool list and for tool semantics, defaults, return wording, and error codes is the tool descriptions the server returns from `tools/list`, together with this repository's tool definitions and tests.
 
+The hash tool's original document is JSON (`order` plus `sections`
+keyed by hash), and clean hash-free markdown is output with `render`.
 The hash registry location comes from `[hash_id] registry_root` in the
 config or the `registry_root` call argument. Read commands
-(check/get/expand/new-id) need no permission setting; write commands
-follow the `FileSystem.write` authorization rule.
+(check/get/expand/new-id/render) need no permission setting; write
+commands follow the `FileSystem.write` authorization rule.
 There is no separate `HashId.*` rule.
 
 ## Authorization

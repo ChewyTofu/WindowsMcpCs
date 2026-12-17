@@ -119,9 +119,11 @@ Process/Registry는 config의 `[tools] exclude`에 넣으면 목록에서 빠지
 GUI에는 해시 도구를 넣지 않았습니다.
 도구 목록과 의미·기본값·반환 문구·오류 코드의 원본은 서버가 `tools/list`로 주는 도구 설명과 이 저장소의 도구 정의·테스트입니다.
 
-해시 도구의 등록 파일 위치는 config의 `[hash_id] registry_root` 또는
+해시 도구의 원본 문서는 JSON(`order`와 해시 키 `sections`)이고,
+해시 없는 깔끔한 마크다운은 `render`로 출력합니다.
+등록 파일 위치는 config의 `[hash_id] registry_root` 또는
 호출 인자 `registry_root`로 지정합니다. 읽기 명령
-(check/get/expand/new-id)은 권한 설정이 필요 없고, 쓰기 명령은
+(check/get/expand/new-id/render)은 권한 설정이 필요 없고, 쓰기 명령은
 `FileSystem.write` 인가 규칙을 따릅니다.
 별도 `HashId.*` 규칙은 없습니다.
 

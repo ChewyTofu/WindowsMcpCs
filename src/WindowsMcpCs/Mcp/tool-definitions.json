@@ -1903,7 +1903,7 @@
  },
  {
   "name": "HashId",
-  "description": "Hash ID tool for agent documents. command: update|check|new-id|get|define|expand|substitute|assign. Example: {\"command\":\"get\",\"args\":[\"4d83f3\"]} returns the section body for that ID. registry_root defaults to [hash_id] registry_root in config.toml. Read commands (check/get/expand/new-id) need no permission setting; write commands (update/define/substitute/assign) follow the FileSystem.write authorization rule, like other file writes.",
+  "description": "Hash ID tool for agent documents. command: update|check|new-id|get|define|expand|substitute|assign|convert|render. The original document is JSON (order + sections keyed by hash); clean markdown is rendered from it. Example: {\"command\":\"get\",\"args\":[\"4d83f3\"]} returns the clean section for that ID; {\"command\":\"convert\",\"args\":[\"doc.ko.md\",\"doc.ko.hash.json\"]} converts markdown to the JSON original (add --pair <other.hash.json> so ko/en share hashes, --substitute to replace define strings with [[h:id]]); {\"command\":\"render\",\"args\":[\"doc.ko.hash.json\"]} outputs clean markdown with no hashes; assign is convert with fresh ids for every section. registry_root defaults to [hash_id] registry_root in config.toml. Read commands (check/get/expand/new-id/render) need no permission setting; write commands (update/define/substitute/assign/convert) follow the FileSystem.write authorization rule, like other file writes.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -1917,7 +1917,9 @@
       "define",
       "expand",
       "substitute",
-      "assign"
+      "assign",
+      "convert",
+      "render"
      ]
     },
     "args": {
