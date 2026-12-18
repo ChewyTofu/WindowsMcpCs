@@ -79,6 +79,47 @@ HTTP 엔드포인트는 `/mcp`(Streamable HTTP/SSE JSON-RPC)와
 기존 VM 클라이언트와 와이어 호환입니다. `/files`도 파일마다
 `FileSystem.read`/`FileSystem.write` 인가를 거칩니다.
 
+## 설정 키, CLI 옵션, 환경 변수
+
+서버 설정 파일은 기본적으로 `~/.windows-mcp/config.toml`이며, `serve --config <경로>`로 다른 파일을 지정합니다.
+같은 항목이 여러 곳에 있으면 CLI 옵션이 환경 변수보다, 환경 변수가 config 파일보다, config 파일이 코드 기본값보다 우선합니다.
+단, `[server] allow_background`는 CLI·환경 변수 우회가 없어 config 파일(또는 config GUI)에서만 정합니다.
+비밀 값(`auth_key`, `oauth_client_secret`)은 이름만 적고 값은 문서에 적지 않습니다.
+TrustedHost 목록은 별도 키가 아니라 바인딩한 host에서 자동으로 정해집니다.
+
+config 파일이 읽는 키와 코드 기본값은 다음과 같습니다.
+
+| 섹션 | 키 | 기본값 |
+| --- | --- | --- |
+| `[server]` | `transport`(`stdio`/`sse`/`streamable-http`), `host`, `port` | `stdio`, `localhost`, `8000` |
+| `[server]` | `allow_insecure_remote`, `allow_background`, `stateless_http` | 모두 `false` |
+| `[server]` | `auth_key`, `ssl_certfile`, `ssl_keyfile` | 없음(TLS는 인증서와 키를 함께 지정) |
+| `[server]` | `language` | `en`(`auto`나 `zh-CN` 같은 태그도 가능) |
+| `[security]` | `ip_allowlist`, `cors_origins` | 빈 목록(제한 없음, CORS 헤더 없음) |
+| `[security]` | `oauth_client_id`, `oauth_client_secret` | 없음(둘 다 있어야 OAuth 켜짐) |
+| `[tools]` | `exclude` | 빈 목록 |
+| `[control]` | `enabled`, `idle_timeout_seconds`, `consent_countdown_seconds` | `true`, `0.1`, `10` |
+| `[terminal]` | `default_shell`(`cmd`/`powershell`) | `cmd` |
+| `[hash_id]` | `registry_root` | 없음(호출 인자 `registry_root`로도 지정) |
+| `[authorization]` | `active_mode`와 모드별 규칙(`extends`, `delay_seconds`, `approval_timeout_seconds`, `on_timeout` 등) | [config GUI 문서](GenDocs/windows-mcp-config-gui.ko.md)가 원본 |
+
+`serve` CLI 옵션은 `--transport`, `--host`, `--port`, `--debug`, `--config`, `--auth-key`, `--allow-insecure-remote`, `--ip-allowlist`, `--tools`, `--exclude-tools`, `--cors-origins`, `--ssl-certfile`, `--ssl-keyfile`, `--oauth-client-id`, `--oauth-client-secret`, `--stateless-http`, `--control`/`--no-control`, `--control-idle-timeout`, `--language`, `--help`입니다.
+`--tools`는 켤 도구를 명시하는 목록으로 `--exclude-tools`보다 우선합니다.
+`install` 옵션은 `--transport`(기본 `streamable-http`), `--host`(기본 `127.0.0.1`), `--port`(기본 `8000`), `--force`이고, `auth` 옵션은 `--transport`(기본 `sse`), `--host`(기본 `0.0.0.0`), `--port`(기본 `8000`), `--with-tls`, `--force`입니다.
+`uninstall`은 `--help`만 받습니다.
+config GUI의 New 기본값(`streamable-http`, `0.0.0.0`, `8000`)은 위 코드 기본값과 다르며, 새 config를 만들 때만 적용됩니다.
+
+`serve` 옵션을 대신하는 환경 변수는 `WINDOWS_MCP_AUTH_KEY`, `WINDOWS_MCP_IP_ALLOWLIST`, `WINDOWS_MCP_TOOLS`, `WINDOWS_MCP_EXCLUDE_TOOLS`, `WINDOWS_MCP_CORS_ORIGINS`, `WINDOWS_MCP_SSL_CERTFILE`, `WINDOWS_MCP_SSL_KEYFILE`, `WINDOWS_MCP_OAUTH_CLIENT_ID`, `WINDOWS_MCP_OAUTH_CLIENT_SECRET`, `WINDOWS_MCP_STATELESS_HTTP`, `WINDOWS_MCP_CONTROL`, `WINDOWS_MCP_CONTROL_IDLE_TIMEOUT`, `WINDOWS_MCP_LANGUAGE`입니다.
+`WINDOWS_MCP_DEBUG`를 `1`/`true`/`yes`/`on`으로 두면 `--debug`와 같은 상세 로그가 켜집니다.
+
+환경 변수로만 정하는 동작 조정 값도 있습니다.
+`WINDOWS_MCP_DISABLE_FLASH`와 `WINDOWS_MCP_WATCHDOG`는 각각 캡처 플래시 끄기와 제어 감시 켜기이며 기본값은 꺼짐입니다.
+`WINDOWS_MCP_SCREENSHOT_BACKEND`(기본 `auto`), `WINDOWS_MCP_SCREENSHOT_SCALE`(기본 `1.0`), `WINDOWS_MCP_MAX_IMAGE_SIZE`(기본 `1920x1080`, `none`/`off`/`0`이면 제한 없음)가 스크린샷을 조정합니다.
+`WINDOWS_MCP_MAX_TREE_ELEMENTS`(기본 `500`), `WINDOWS_MCP_EXCLUDE_PROCESSES`(쉼표 구분 프로세스 이름), `WINDOWS_MCP_MERGE_WORD_NODES`(기본 꺼짐)가 UI 트리 캡처를 조정합니다.
+`WINDOWS_MCP_UIA_TRANSACTION_TIMEOUT_MS`는 코드가 읽지만 현재 .NET 구현에서는 적용되지 않으므로, 값을 바꿔도 동작이 달라지지 않습니다.
+
+해시 도구 CLI 옵션은 `--registry-root <폴더>`(명령 앞), `define`의 `--repo <저장소>`, `--audience <agent|user>`(기본 `agent`), `--id <해시>`, `expand`/`substitute`의 `--write`, `convert`/`assign`의 `--pair <파일>`과 `--substitute`입니다.
+
 ## 클라이언트
 
 `client/`에는 이 서버를 호출하는 에이전트 클라이언트 `WindowsMcpClient`가 있습니다.

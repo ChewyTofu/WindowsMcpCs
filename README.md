@@ -78,6 +78,47 @@ transfer `/files`, `/files/batch/upload`, `/files/batch/download`,
 wire-compatible with the existing VM client. `/files` is authorized
 per file as `FileSystem.read`/`FileSystem.write`.
 
+## Config keys, CLI options, and environment variables
+
+The server config file is `~/.windows-mcp/config.toml` by default; `serve --config <path>` selects another file.
+When the same setting appears in several places, a CLI option wins over an environment variable, an environment variable wins over the config file, and the config file wins over the code default.
+The exception is `[server] allow_background`, which has no CLI/environment override and is set only in the config file (or the config GUI).
+Secret values (`auth_key`, `oauth_client_secret`) are named here only; never write their values in documents.
+The TrustedHost list is not a separate key; it is derived automatically from the bound host.
+
+The keys the config file reads, with their code defaults, are:
+
+| Section | Keys | Default |
+| --- | --- | --- |
+| `[server]` | `transport` (`stdio`/`sse`/`streamable-http`), `host`, `port` | `stdio`, `localhost`, `8000` |
+| `[server]` | `allow_insecure_remote`, `allow_background`, `stateless_http` | all `false` |
+| `[server]` | `auth_key`, `ssl_certfile`, `ssl_keyfile` | none (TLS needs certificate and key together) |
+| `[server]` | `language` | `en` (`auto` or a tag such as `zh-CN` also works) |
+| `[security]` | `ip_allowlist`, `cors_origins` | empty lists (no restriction, no CORS headers) |
+| `[security]` | `oauth_client_id`, `oauth_client_secret` | none (OAuth is on only when both are set) |
+| `[tools]` | `exclude` | empty list |
+| `[control]` | `enabled`, `idle_timeout_seconds`, `consent_countdown_seconds` | `true`, `0.1`, `10` |
+| `[terminal]` | `default_shell` (`cmd`/`powershell`) | `cmd` |
+| `[hash_id]` | `registry_root` | none (also settable per call as `registry_root`) |
+| `[authorization]` | `active_mode` and per-mode rules (`extends`, `delay_seconds`, `approval_timeout_seconds`, `on_timeout`, etc.) | see the [config GUI document](GenDocs/windows-mcp-config-gui.md) |
+
+The `serve` CLI options are `--transport`, `--host`, `--port`, `--debug`, `--config`, `--auth-key`, `--allow-insecure-remote`, `--ip-allowlist`, `--tools`, `--exclude-tools`, `--cors-origins`, `--ssl-certfile`, `--ssl-keyfile`, `--oauth-client-id`, `--oauth-client-secret`, `--stateless-http`, `--control`/`--no-control`, `--control-idle-timeout`, `--language`, and `--help`.
+`--tools` is an explicit list of tools to enable and wins over `--exclude-tools`.
+The `install` options are `--transport` (default `streamable-http`), `--host` (default `127.0.0.1`), `--port` (default `8000`), and `--force`; the `auth` options are `--transport` (default `sse`), `--host` (default `0.0.0.0`), `--port` (default `8000`), `--with-tls`, and `--force`.
+`uninstall` takes only `--help`.
+The config GUI New defaults (`streamable-http`, `0.0.0.0`, `8000`) differ from the code defaults above and apply only when creating a new config.
+
+Environment variables that stand in for `serve` options are `WINDOWS_MCP_AUTH_KEY`, `WINDOWS_MCP_IP_ALLOWLIST`, `WINDOWS_MCP_TOOLS`, `WINDOWS_MCP_EXCLUDE_TOOLS`, `WINDOWS_MCP_CORS_ORIGINS`, `WINDOWS_MCP_SSL_CERTFILE`, `WINDOWS_MCP_SSL_KEYFILE`, `WINDOWS_MCP_OAUTH_CLIENT_ID`, `WINDOWS_MCP_OAUTH_CLIENT_SECRET`, `WINDOWS_MCP_STATELESS_HTTP`, `WINDOWS_MCP_CONTROL`, `WINDOWS_MCP_CONTROL_IDLE_TIMEOUT`, and `WINDOWS_MCP_LANGUAGE`.
+Setting `WINDOWS_MCP_DEBUG` to `1`/`true`/`yes`/`on` enables the same verbose logging as `--debug`.
+
+Some behavior tuning is environment-only.
+`WINDOWS_MCP_DISABLE_FLASH` and `WINDOWS_MCP_WATCHDOG` turn the capture flash off and the control watchdog on, respectively; both are off by default.
+`WINDOWS_MCP_SCREENSHOT_BACKEND` (default `auto`), `WINDOWS_MCP_SCREENSHOT_SCALE` (default `1.0`), and `WINDOWS_MCP_MAX_IMAGE_SIZE` (default `1920x1080`; `none`/`off`/`0` means no cap) tune screenshots.
+`WINDOWS_MCP_MAX_TREE_ELEMENTS` (default `500`), `WINDOWS_MCP_EXCLUDE_PROCESSES` (comma-separated process names), and `WINDOWS_MCP_MERGE_WORD_NODES` (off by default) tune UI-tree capture.
+`WINDOWS_MCP_UIA_TRANSACTION_TIMEOUT_MS` is read by the code but not applied in the current .NET implementation, so changing it does not change behavior.
+
+The hash tool CLI options are `--registry-root <folder>` (before the command), `define`'s `--repo <repository>`, `--audience <agent|user>` (default `agent`), and `--id <hash>`, `expand`/`substitute`'s `--write`, and `convert`/`assign`'s `--pair <file>` and `--substitute`.
+
 ## Client
 
 `client/` holds `WindowsMcpClient`, the agent client that calls this server.
