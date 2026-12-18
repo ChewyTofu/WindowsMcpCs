@@ -11,7 +11,7 @@
     "9bf709": {
       "level": 1,
       "title": "upstream 반영 기록",
-      "body": "\n[English](upstream-log.md)\n\n> 이 프로젝트는 100% AI가 만들었습니다.\n\n> 대상: 에이전트용 문서입니다.\n\nupstream(CursorTouch/Windows-MCP) 커밋을 검토·적용·건너뛴 기록입니다.\nupstream 반영은 diff를 검토한 뒤 승인된 동작을 이 저장소에 C#으로 직접 구현합니다.\n반영 절차는 [AGENTS.ko.md](../AGENTS.ko.md)의 upstream 커밋 반영 절차를 따릅니다.\n이 문서에는 반영 여부와 이유만 적습니다.\n\n"
+      "body": "\n[English](upstream-log.md)\n\n> 이 프로젝트는 100% AI가 만들었습니다.\n\n> 대상: 에이전트용 문서입니다.\n\nupstream(CursorTouch/Windows-MCP) 커밋을 검토·적용·건너뛴 기록입니다.\nupstream 반영은 diff를 검토한 뒤 승인된 동작을 이 저장소에 C#으로 직접 구현합니다.\n반영 절차는 [AGENTS.ko.md](../../AGENTS.ko.md)의 upstream 커밋 반영 절차를 따릅니다.\n이 문서에는 반영 여부와 이유만 적습니다.\n\n"
     },
     "76d4a4": {
       "level": 2,

@@ -112,14 +112,14 @@ Review the upstream diff, then implement the approved behavior here in C#.
   Do not cherry-pick.
 4. **Tests and compatibility**: for each commit, run the related tests and check that fork features (auth, `Batch`, `Terminal`, binary and bundled file transfer, window capture, console log, config GUI) are not broken.
    If applying or verifying after approval fails, stop there and report.
-5. **Record**: record applied or skipped, the reason, and test results in `GenDocs/upstream-log.ko.md` and the English `upstream-log.md`.
+5. **Record**: record applied or skipped, the reason, and test results in `GenDocs/Agent/upstream-log.ko.md` and the English `upstream-log.md`.
 
 ## Port verification
 
-After reflecting an upstream change or changing tools, modes, authorization, or config structure, check the whole [port verification](GenDocs/port-verification.md) procedure.
+After reflecting an upstream change or changing tools, modes, authorization, or config structure, check the whole [port verification](GenDocs/Agent/port-verification.md) procedure.
 Do not judge success from related tests alone.
 
 ## Verification checklist
 
-Pre-commit checks follow the [verification checklist](GenDocs/verification-checklist.md).
+Pre-commit checks follow the [verification checklist](GenDocs/Agent/verification-checklist.md).
 The items live only in that document; do not duplicate them here.

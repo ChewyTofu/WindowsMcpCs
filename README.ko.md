@@ -101,7 +101,7 @@ config 파일이 읽는 키와 코드 기본값은 다음과 같습니다.
 | `[control]` | `enabled`, `idle_timeout_seconds`, `consent_countdown_seconds` | `true`, `0.1`, `10` |
 | `[terminal]` | `default_shell`(`cmd`/`powershell`) | `cmd` |
 | `[hash_id]` | `registry_root` | 없음(호출 인자 `registry_root`로도 지정) |
-| `[authorization]` | `active_mode`와 모드별 규칙(`extends`, `delay_seconds`, `approval_timeout_seconds`, `on_timeout` 등) | [config GUI 문서](GenDocs/windows-mcp-config-gui.ko.md)가 원본 |
+| `[authorization]` | `active_mode`와 모드별 규칙(`extends`, `delay_seconds`, `approval_timeout_seconds`, `on_timeout` 등) | [config GUI 문서](GenDocs/User/windows-mcp-config-gui.ko.md)가 원본 |
 
 `serve` CLI 옵션은 `--transport`, `--host`, `--port`, `--debug`, `--config`, `--auth-key`, `--allow-insecure-remote`, `--ip-allowlist`, `--tools`, `--exclude-tools`, `--cors-origins`, `--ssl-certfile`, `--ssl-keyfile`, `--oauth-client-id`, `--oauth-client-secret`, `--stateless-http`, `--control`/`--no-control`, `--control-idle-timeout`, `--language`, `--help`입니다.
 `--tools`는 켤 도구를 명시하는 목록으로 `--exclude-tools`보다 우선합니다.
@@ -243,7 +243,7 @@ sha256 일치가 성공했습니다. 설정 파일 토큰과 환경 변수 토�
   `+control`은 GUI 조작 도구에만 쓰며, 파란 표시와 사용자 되찾기를 포함한 화면 조작권까지 요구합니다.
 - **모드와 상속**: 상황별 모드를 만들고 `extends`로 상속합니다.
   상속 체인 어디에도 규칙이 없으면 거부됩니다.
-  leaf 규칙과 프리셋을 포함한 config 모델의 원본은 [config GUI 문서](GenDocs/windows-mcp-config-gui.ko.md)입니다.
+  leaf 규칙과 프리셋을 포함한 config 모델의 원본은 [config GUI 문서](GenDocs/User/windows-mcp-config-gui.ko.md)입니다.
 - **도구별 타이밍과 승인 창**: 지연, 승인 대기 시간, 시간 초과 시 처리를 도구마다 정합니다.
   기본값은 지연 0초, 승인 시간 20초, 시간 초과 시 거부입니다.
   `ask`는 도구, 모드, 적용 규칙, 인자 요약을 보여주며, Allow를 눌러야 실행되고 창을 닫으면 거부됩니다.
@@ -342,7 +342,7 @@ GUI에는 해시 도구를 넣지 않았습니다.
 `Terminal.open/run`는 `PowerShell` 규칙을 따르고, Batch 단계마다 인가가 적용됩니다.
 `ask` 승인 창이 열려 있는 동안에는 ControlStatus 외 호출이 거부되고, 승인 창은 마스킹된 인자를 보여주며 Enter로 승인되지 않습니다.
 인가 설정은 호출마다 다시 읽고, 파일이 사라지거나 깨지면 닫힌 쪽으로 실패합니다.
-leaf 규칙, 상속, 프리셋, 최종값 해석을 포함한 config 모델의 원본은 [config GUI 문서](GenDocs/windows-mcp-config-gui.ko.md)입니다.
+leaf 규칙, 상속, 프리셋, 최종값 해석을 포함한 config 모델의 원본은 [config GUI 문서](GenDocs/User/windows-mcp-config-gui.ko.md)입니다.
 
 데스크톱 제어 소유권은 동의 카운트다운(기본 10초)과 오버레이 표시를 거치며, `Batch` 동안 유지되고 Ctrl+Alt+Shift+Backspace로 사용자가 되찾습니다.
 오버레이는 화면 가장자리에서 안쪽으로 옅어지는 글로우이며 밝기가 호흡하듯 변하고, 상태는 색으로 구분합니다.
@@ -355,7 +355,7 @@ GUI에서 모드와 도구별 권한을 정하고 저장하면 서버가 그 con
 권한 변경은 다음 호출 전에 다시 읽으므로 서버 재시작이 필요 없습니다.
 Server 탭 변경은 서버 시작 때 읽으므로 재시작이 필요합니다.
 단, `[terminal] default_shell` 변경은 재시작 없이 다음 `Terminal` 세션부터 적용됩니다.
-자세한 사용법은 [Windows-MCP Authorization Config GUI](GenDocs/windows-mcp-config-gui.ko.md)를 참고하세요.
+자세한 사용법은 [Windows-MCP Authorization Config GUI](GenDocs/User/windows-mcp-config-gui.ko.md)를 참고하세요.
 
 아래는 실제 config를 연 Authorization 탭입니다.
 왼쪽에서 모드를 고르고, 오른쪽 표에서 도구별 권한과 최종값을 확인합니다.
@@ -370,11 +370,11 @@ Server 탭 변경은 서버 시작 때 읽으므로 재시작이 필요합니다
 
 ## 문서 목록
 
-- 사용자용: [Windows-MCP Authorization Config GUI](GenDocs/windows-mcp-config-gui.ko.md): config GUI 사용법입니다.
-- 에이전트용: [포팅 검증](GenDocs/port-verification.ko.md): 도구·구조 변경 뒤의 검증 절차입니다.
-- 에이전트용: [검증 체크리스트](GenDocs/verification-checklist.ko.md): 이 저장소 고유의 커밋 전 확인 항목입니다.
-- 에이전트용: [upstream 반영 기록](GenDocs/upstream-log.ko.md): upstream 커밋의 반영 여부와 이유입니다.
-- 에이전트용: [문제 해결](GenDocs/troubleshooting/windows-mcp.ko.md): 확인된 문제의 원인과 우회 방법입니다.
+- 사용자용: [Windows-MCP Authorization Config GUI](GenDocs/User/windows-mcp-config-gui.ko.md): config GUI 사용법입니다.
+- 에이전트용: [포팅 검증](GenDocs/Agent/port-verification.ko.md): 도구·구조 변경 뒤의 검증 절차입니다.
+- 에이전트용: [검증 체크리스트](GenDocs/Agent/verification-checklist.ko.md): 이 저장소 고유의 커밋 전 확인 항목입니다.
+- 에이전트용: [upstream 반영 기록](GenDocs/Agent/upstream-log.ko.md): upstream 커밋의 반영 여부와 이유입니다.
+- 에이전트용: [문제 해결](GenDocs/Agent/troubleshooting/windows-mcp.ko.md): 확인된 문제의 원인과 우회 방법입니다.
 - 에이전트용: [AGENTS.ko.md](AGENTS.ko.md): 에이전트용 규칙과 이 저장소의 구조·경계입니다.
 
 ## 테스트

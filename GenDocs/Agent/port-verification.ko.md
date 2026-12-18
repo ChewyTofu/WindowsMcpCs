@@ -21,10 +21,10 @@ upstream 반영, 도구·모드 추가, 권한·config 구조 변경 뒤에 전�
   같은 leaf에서는 자식 모드가 부모 모드를 덮고, 없으면 `extends` 체인을 상속합니다.
   상속 체인 어디에도 규칙이 없으면 거부합니다.
 - `Default` 모드는 필수이며 삭제·이름 변경할 수 없습니다.
-  프리셋 구성의 원본은 [config GUI 문서](windows-mcp-config-gui.ko.md)의 권한 모델입니다.
+  프리셋 구성의 원본은 [config GUI 문서](../User/windows-mcp-config-gui.ko.md)의 권한 모델입니다.
   실제 config가 프리셋과 다르면 사용자 의도로 보고 보존하며, 임의로 되돌리지 않습니다.
 - 액션은 `allow`, `allow+control`, `ask`, `ask+control`, `deny`뿐입니다.
-  `+control`은 [config GUI 문서](windows-mcp-config-gui.ko.md)에 열거된 GUI 조작 leaf에만 허용됩니다.
+  `+control`은 [config GUI 문서](../User/windows-mcp-config-gui.ko.md)에 열거된 GUI 조작 leaf에만 허용됩니다.
 - `ask`는 Allow 버튼을 눌러야 실행됩니다.
   승인 창을 닫거나 시간 초과 기본값이면 거부됩니다.
   승인 창이 열려 있는 동안 다른 호출은 `ControlStatus`를 제외하고 즉시 거부됩니다.
@@ -58,7 +58,7 @@ upstream 반영, 도구·모드 추가, 권한·config 구조 변경 뒤에 전�
   같은 세션 `run`는 직렬화되고 다른 세션과 다른 도구는 긴 `run` 중에도 병렬 처리됩니다.
 - `/files` GET은 `FileSystem.read`, PUT은 `FileSystem.write` 권한을 따릅니다.
   overwrite는 명시하지 않으면 거부되고, SHA-256이 맞지 않으면 실패하며, 부모 폴더가 없으면 만들지 않습니다.
-  묶음 전송은 1~200개 파일까지이며, 호출 형식의 원본은 [README](../README.ko.md)입니다.
+  묶음 전송은 1~200개 파일까지이며, 호출 형식의 원본은 [README](../../README.ko.md)입니다.
   파일마다 권한 검사를 거치고, 업로드 manifest 경로는 중복될 수 없으며, 전부 검증된 뒤에야 목적 파일을 교체합니다.
 - `Screenshot` 창 선택 인자 `window_hwnd`, `window_title`, `process_name`, `pid`, `restore_minimized`가 schema에 남아 있습니다.
   최소화된 창은 명시 없이는 조용히 복원하지 않습니다.
@@ -67,7 +67,7 @@ upstream 반영, 도구·모드 추가, 권한·config 구조 변경 뒤에 전�
   비밀값은 가려집니다.
   색상은 stderr가 터미널일 때만 켜지고 `NO_COLOR`·`TERM=dumb`이면 꺼지며 `FORCE_COLOR`이면 강제됩니다.
   `Batch`와 `/files` 묶음은 박스 테두리와 묶음 ID·단계 번호로 표시됩니다.
-- GUI 권한 탭 그룹 구성의 원본은 [config GUI 문서](windows-mcp-config-gui.ko.md)입니다.
+- GUI 권한 탭 그룹 구성의 원본은 [config GUI 문서](../User/windows-mcp-config-gui.ko.md)입니다.
   명령 실행은 `PowerShell / Terminal.open/run` 한 행뿐이고, `Batch` 행은 없으며 `ControlStatus` 행은 읽기 전용입니다.
 - GUI 저장은 알 수 없는 섹션·키와 auth key를 보존하고, 기존 파일을 백업한 뒤 원자적으로 교체합니다.
   실제 config를 통째로 다시 쓰지 않으며, 바꾸라고 한 키만 바꿉니다.
@@ -77,7 +77,7 @@ upstream 반영, 도구·모드 추가, 권한·config 구조 변경 뒤에 전�
 - 해시 도구 `HashId`는 별도 모듈(`src/HashId`)입니다.
   해시 도구 자체의 화면은 GUI에 넣지 않습니다.
   읽기 명령은 권한 설정이 필요 없고, 쓰기 명령은 `FileSystem.write` 인가 규칙을 따릅니다.
-- 새 config 기본값의 원본은 [config GUI 문서](windows-mcp-config-gui.ko.md)의 서버 설정입니다.
+- 새 config 기본값의 원본은 [config GUI 문서](../User/windows-mcp-config-gui.ko.md)의 서버 설정입니다.
 - 데스크톱 제어 소유권은 상태 기계(disabled/unavailable/user/ready/ai/takeover_pending), 동의 카운트다운(기본 10초), 물리 입력 억제와 Ctrl+Alt+Shift+Backspace 회수, 입력 원장, 오버레이 표시를 거칩니다.
   `[control]` 설정은 enabled/idle_timeout_seconds/consent_countdown_seconds입니다.
   화면 조작권은 바깥 호출이 끝나는 즉시 해제되고, `Batch` 안에서는 단계 사이에 풀리지 않습니다.

@@ -16,12 +16,12 @@ The `[hash_id]` section is not edited by the GUI and is preserved as an unknown 
 
 The Authorization tab sets modes and per-tool permissions.
 
-![Config GUI Authorization tab](images/config-gui-authorization.png)
+![Config GUI Authorization tab](../images/config-gui-authorization.png)
 
 The Server tab sets transport, host, port, background-run permission, auth key, tool enablement, desktop control, and the terminal default shell.
 The auth key is masked by default.
 
-![Config GUI Server tab](images/config-gui-server.png)
+![Config GUI Server tab](../images/config-gui-server.png)
 
 - Target: `net10.0-windows` (no NuGet packages).
   Dark theme; validation errors and status messages appear only in the bottom Log area.

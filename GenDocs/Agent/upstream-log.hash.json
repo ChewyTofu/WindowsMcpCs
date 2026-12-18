@@ -11,7 +11,7 @@
     "9bf709": {
       "level": 1,
       "title": "Upstream log",
-      "body": "\n[한국어](upstream-log.ko.md)\n\n> This project was built 100% by AI.\n\n> Audience: this document is for agents.\n\nThis records upstream (CursorTouch/Windows-MCP) commits that were reviewed, applied, or skipped.\nAn upstream change is reviewed as a diff, and the approved behavior is implemented here directly in C#.\nThe procedure is in [AGENTS.md](../AGENTS.md).\nThis document records only whether each commit was applied and why.\n\n"
+      "body": "\n[한국어](upstream-log.ko.md)\n\n> This project was built 100% by AI.\n\n> Audience: this document is for agents.\n\nThis records upstream (CursorTouch/Windows-MCP) commits that were reviewed, applied, or skipped.\nAn upstream change is reviewed as a diff, and the approved behavior is implemented here directly in C#.\nThe procedure is in [AGENTS.md](../../AGENTS.md).\nThis document records only whether each commit was applied and why.\n\n"
     },
     "76d4a4": {
       "level": 2,

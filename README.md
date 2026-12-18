@@ -100,7 +100,7 @@ The keys the config file reads, with their code defaults, are:
 | `[control]` | `enabled`, `idle_timeout_seconds`, `consent_countdown_seconds` | `true`, `0.1`, `10` |
 | `[terminal]` | `default_shell` (`cmd`/`powershell`) | `cmd` |
 | `[hash_id]` | `registry_root` | none (also settable per call as `registry_root`) |
-| `[authorization]` | `active_mode` and per-mode rules (`extends`, `delay_seconds`, `approval_timeout_seconds`, `on_timeout`, etc.) | see the [config GUI document](GenDocs/windows-mcp-config-gui.md) |
+| `[authorization]` | `active_mode` and per-mode rules (`extends`, `delay_seconds`, `approval_timeout_seconds`, `on_timeout`, etc.) | see the [config GUI document](GenDocs/User/windows-mcp-config-gui.md) |
 
 The `serve` CLI options are `--transport`, `--host`, `--port`, `--debug`, `--config`, `--auth-key`, `--allow-insecure-remote`, `--ip-allowlist`, `--tools`, `--exclude-tools`, `--cors-origins`, `--ssl-certfile`, `--ssl-keyfile`, `--oauth-client-id`, `--oauth-client-secret`, `--stateless-http`, `--control`/`--no-control`, `--control-idle-timeout`, `--language`, and `--help`.
 `--tools` is an explicit list of tools to enable and wins over `--exclude-tools`.
@@ -255,7 +255,7 @@ So the following was changed:
   `+control` is only for GUI manipulation tools and also requires desktop ownership, including the blue indicator and user takeover.
 - **Modes and inheritance**: modes represent situations and inherit through `extends`.
   A call with no rule anywhere in the inheritance chain is denied.
-  The source for the config model, including leaf rules and presets, is the [config GUI document](GenDocs/windows-mcp-config-gui.md).
+  The source for the config model, including leaf rules and presets, is the [config GUI document](GenDocs/User/windows-mcp-config-gui.md).
 - **Per-tool timing and approval prompt**: delay, approval timeout, and timeout behavior are set per tool.
   The defaults are 0 seconds delay, 20 seconds approval timeout, and deny on timeout.
   An `ask` prompt shows the tool, mode, matched rule, and argument summary; execution requires pressing Allow, and closing the prompt denies.
@@ -352,7 +352,7 @@ Each tool and tool mode gets one of `allow`/`allow+control`/`ask`/`ask+control`/
 `Terminal.open/run` follow the `PowerShell` rule, and every Batch step is authorized individually.
 While an `ask` approval dialog is open, every call except ControlStatus is refused; the dialog shows masked arguments and Enter does not approve.
 The authorization config is re-read on every call and fails closed when the file disappears or breaks.
-The source for the config model, including leaf rules, inheritance, presets, and final-value resolution, is the [config GUI document](GenDocs/windows-mcp-config-gui.md).
+The source for the config model, including leaf rules, inheritance, presets, and final-value resolution, is the [config GUI document](GenDocs/User/windows-mcp-config-gui.md).
 
 Desktop-control ownership goes through a consent countdown (10 s by default) with an overlay indication, is held across a `Batch`, and is taken back by the user with Ctrl+Alt+Shift+Backspace.
 The overlay is a glow that fades inward from the screen edges and breathes in brightness; state is distinguished by color.
@@ -365,7 +365,7 @@ Modes and per-tool permissions are set and saved there, and the server runs from
 Authorization changes are reloaded before the next call, so they need no server restart.
 Server-tab changes are read at startup and require a restart.
 The exception is `[terminal] default_shell`, which applies from the next `Terminal` session without a restart.
-See [Windows-MCP Authorization Config GUI](GenDocs/windows-mcp-config-gui.md) for details.
+See [Windows-MCP Authorization Config GUI](GenDocs/User/windows-mcp-config-gui.md) for details.
 
 Below is the Authorization tab with a real config open.
 Pick a mode on the left and check each tool's permission and final value in the table on the right.
@@ -380,11 +380,11 @@ Pick a mode on the left and check each tool's permission and final value in the 
 
 ## Document list
 
-- For users: [Windows-MCP Authorization Config GUI](GenDocs/windows-mcp-config-gui.md): how to use the config GUI.
-- For agents: [Port verification](GenDocs/port-verification.md): verification after tool or structure changes.
-- For agents: [Verification checklist](GenDocs/verification-checklist.md): this repository's pre-commit checks.
-- For agents: [Upstream log](GenDocs/upstream-log.md): whether upstream commits were applied, and why.
-- For agents: [Troubleshooting](GenDocs/troubleshooting/windows-mcp.md): confirmed problems and workarounds.
+- For users: [Windows-MCP Authorization Config GUI](GenDocs/User/windows-mcp-config-gui.md): how to use the config GUI.
+- For agents: [Port verification](GenDocs/Agent/port-verification.md): verification after tool or structure changes.
+- For agents: [Verification checklist](GenDocs/Agent/verification-checklist.md): this repository's pre-commit checks.
+- For agents: [Upstream log](GenDocs/Agent/upstream-log.md): whether upstream commits were applied, and why.
+- For agents: [Troubleshooting](GenDocs/Agent/troubleshooting/windows-mcp.md): confirmed problems and workarounds.
 - For agents: [AGENTS.md](AGENTS.md): agent rules and this repository's structure and boundaries.
 
 ## Tests

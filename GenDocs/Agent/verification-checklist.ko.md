@@ -7,7 +7,7 @@
 > 대상: 에이전트용 문서입니다.
 
 이 저장소에서 커밋하기 전에 확인할 항목만 적습니다.
-공통 항목은 [muse-local-setup-log 검증 체크리스트](https://github.com/ChewyTofu/muse-local-setup-log/blob/main/GenDocs/verification-checklist.ko.md)를 따르고, 여기에 복사하지 않습니다.
+공통 항목은 [muse-local-setup-log 검증 체크리스트](https://github.com/ChewyTofu/muse-local-setup-log/blob/main/GenDocs/Agent/verification-checklist.ko.md)를 따르고, 여기에 복사하지 않습니다.
 
 - [ ] 공통 검증 체크리스트를 확인했습니다.
 - [ ] 기능이 바뀌면 `README.ko.md`와 영어판의 기능 소개(이름과 한 줄 목적)를 현재 동작과 맞췄고, 도구 사용법과 인자 설명을 문서에 복사하지 않았습니다.

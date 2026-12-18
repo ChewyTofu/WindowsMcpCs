@@ -111,14 +111,14 @@ upstream 커밋은 시간순으로 하나씩, 아래 순서를 건너뛰지 않�
   cherry-pick은 하지 않습니다.
 4. **테스트와 호환성 확인**: 각 커밋마다 관련 테스트를 실행하고, 포크 기능(인증, `Batch`, `Terminal`, 바이너리 파일 전송과 묶음 전송, 창 캡처, 콘솔 로그, config GUI)이 깨지지 않았는지 확인합니다.
    승인 후 적용이나 검증이 실패하면 그 지점에서 멈추고 보고합니다.
-5. **기록**: 적용·건너뜀 여부와 이유, 테스트 결과를 `GenDocs/upstream-log.ko.md`와 영어판 `upstream-log.md`에 기록합니다.
+5. **기록**: 적용·건너뜀 여부와 이유, 테스트 결과를 `GenDocs/Agent/upstream-log.ko.md`와 영어판 `upstream-log.md`에 기록합니다.
 
 ## 포팅 검증
 
-upstream 반영, 도구·모드 추가, 권한·config 구조 변경 뒤에는 [포팅 검증](GenDocs/port-verification.ko.md) 절차를 전부 확인합니다.
+upstream 반영, 도구·모드 추가, 권한·config 구조 변경 뒤에는 [포팅 검증](GenDocs/Agent/port-verification.ko.md) 절차를 전부 확인합니다.
 관련 테스트만 돌리고 통과로 판단하지 않습니다.
 
 ## 검증 체크리스트
 
-커밋 전 확인 항목은 [검증 체크리스트](GenDocs/verification-checklist.ko.md)를 따릅니다.
+커밋 전 확인 항목은 [검증 체크리스트](GenDocs/Agent/verification-checklist.ko.md)를 따릅니다.
 항목은 그 문서에만 적고 여기에 중복해 나열하지 않습니다.

@@ -8,7 +8,7 @@
 
 This records upstream (CursorTouch/Windows-MCP) commits that were reviewed, applied, or skipped.
 An upstream change is reviewed as a diff, and the approved behavior is implemented here directly in C#.
-The procedure is in [AGENTS.md](../AGENTS.md).
+The procedure is in [AGENTS.md](../../AGENTS.md).
 This document records only whether each commit was applied and why.
 
 ## Porting baseline

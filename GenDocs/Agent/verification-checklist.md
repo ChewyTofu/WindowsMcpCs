@@ -7,7 +7,7 @@
 > Audience: this document is for agents.
 
 This document lists only the checks to run before committing in this repository.
-The common checks are in the [muse-local-setup-log verification checklist](https://github.com/ChewyTofu/muse-local-setup-log/blob/main/GenDocs/verification-checklist.md) and are not copied here.
+The common checks are in the [muse-local-setup-log verification checklist](https://github.com/ChewyTofu/muse-local-setup-log/blob/main/GenDocs/Agent/verification-checklist.md) and are not copied here.
 
 - [ ] The common verification checklist has been checked.
 - [ ] If a feature changed, the feature introduction (name and one-line purpose) in `README.ko.md` and the English README matches the current behavior, and no tool usage or argument descriptions were copied into documents.

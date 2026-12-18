@@ -16,12 +16,12 @@ Windows-MCP `config.toml`의 `[authorization]`, `[server]`, `[tools]`, `[control
 
 Authorization 탭에서는 모드와 도구별 권한을 정합니다.
 
-![config GUI Authorization 탭](images/config-gui-authorization.png)
+![config GUI Authorization 탭](../images/config-gui-authorization.png)
 
 Server 탭에서는 transport, host, port, 백그라운드 실행 허용, auth key, 도구 활성화, 화면 조작, 터미널 기본 셸을 정합니다.
 auth key는 기본으로 가려져 표시됩니다.
 
-![config GUI Server 탭](images/config-gui-server.png)
+![config GUI Server 탭](../images/config-gui-server.png)
 
 - 대상: `net10.0-windows`, NuGet 패키지 없음.
   다크 테마이며 검증 오류와 상태는 하단 Log에만 표시됩니다.

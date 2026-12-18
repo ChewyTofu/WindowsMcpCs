@@ -8,7 +8,7 @@
 
 upstream(CursorTouch/Windows-MCP) 커밋을 검토·적용·건너뛴 기록입니다.
 upstream 반영은 diff를 검토한 뒤 승인된 동작을 이 저장소에 C#으로 직접 구현합니다.
-반영 절차는 [AGENTS.ko.md](../AGENTS.ko.md)의 upstream 커밋 반영 절차를 따릅니다.
+반영 절차는 [AGENTS.ko.md](../../AGENTS.ko.md)의 upstream 커밋 반영 절차를 따릅니다.
 이 문서에는 반영 여부와 이유만 적습니다.
 
 ## 포팅 기준점

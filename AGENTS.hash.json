@@ -34,17 +34,17 @@
     "0eee40": {
       "level": 2,
       "title": "Upstream commit procedure",
-      "body": "\nHandle upstream commits one at a time in chronological order, without skipping steps.\nReview the upstream diff, then implement the approved behavior here in C#.\n\n1. **Code review and report**: read the commit diff directly and report necessity, overlap or conflict risk with the fork structure, and expected effect.\n   Do the security review in this step too.\n   Check for malicious code, data exfiltration (network and file transfer), arbitrary execution (shell, process, dynamic code), privilege escalation (auth, ACL, tool exposure changes), and dependency changes (new packages, install scripts, binaries).\n2. **Approval**: wait until the user approves after the report.\n   Do not attempt a cherry-pick before report and approval.\n3. **Apply**: implement only approved commits, one at a time, with the same behavior in this repository.\n  Do not cherry-pick.\n4. **Tests and compatibility**: for each commit, run the related tests and check that fork features (auth, `Batch`, `Terminal`, binary and bundled file transfer, window capture, console log, config GUI) are not broken.\n   If applying or verifying after approval fails, stop there and report.\n5. **Record**: record applied or skipped, the reason, and test results in `GenDocs/upstream-log.ko.md` and the English `upstream-log.md`.\n\n"
+      "body": "\nHandle upstream commits one at a time in chronological order, without skipping steps.\nReview the upstream diff, then implement the approved behavior here in C#.\n\n1. **Code review and report**: read the commit diff directly and report necessity, overlap or conflict risk with the fork structure, and expected effect.\n   Do the security review in this step too.\n   Check for malicious code, data exfiltration (network and file transfer), arbitrary execution (shell, process, dynamic code), privilege escalation (auth, ACL, tool exposure changes), and dependency changes (new packages, install scripts, binaries).\n2. **Approval**: wait until the user approves after the report.\n   Do not attempt a cherry-pick before report and approval.\n3. **Apply**: implement only approved commits, one at a time, with the same behavior in this repository.\n  Do not cherry-pick.\n4. **Tests and compatibility**: for each commit, run the related tests and check that fork features (auth, `Batch`, `Terminal`, binary and bundled file transfer, window capture, console log, config GUI) are not broken.\n   If applying or verifying after approval fails, stop there and report.\n5. **Record**: record applied or skipped, the reason, and test results in `GenDocs/Agent/upstream-log.ko.md` and the English `upstream-log.md`.\n\n"
     },
     "75505e": {
       "level": 2,
       "title": "Port verification",
-      "body": "\nAfter reflecting an upstream change or changing tools, modes, authorization, or config structure, check the whole [port verification](GenDocs/port-verification.md) procedure.\nDo not judge success from related tests alone.\n\n"
+      "body": "\nAfter reflecting an upstream change or changing tools, modes, authorization, or config structure, check the whole [port verification](GenDocs/Agent/port-verification.md) procedure.\nDo not judge success from related tests alone.\n\n"
     },
     "dc4aa8": {
       "level": 2,
       "title": "Verification checklist",
-      "body": "\nPre-commit checks follow the [verification checklist](GenDocs/verification-checklist.md).\nThe items live only in that document; do not duplicate them here.\n"
+      "body": "\nPre-commit checks follow the [verification checklist](GenDocs/Agent/verification-checklist.md).\nThe items live only in that document; do not duplicate them here.\n"
     }
   }
 }

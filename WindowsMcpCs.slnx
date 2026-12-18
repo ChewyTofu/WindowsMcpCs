@@ -22,29 +22,29 @@
     <File Path="AGENTS.hash.json" />
   </Folder>
   <Folder Name="/GenDocs/">
-    <File Path="GenDocs/windows-mcp-config-gui.ko.md" />
-    <File Path="GenDocs/windows-mcp-config-gui.md" />
-    <File Path="GenDocs/port-verification.hash.json" />
-    <File Path="GenDocs/port-verification.ko.hash.json" />
-    <File Path="GenDocs/port-verification.ko.md" />
-    <File Path="GenDocs/port-verification.md" />
-    <File Path="GenDocs/upstream-log.hash.json" />
-    <File Path="GenDocs/upstream-log.ko.hash.json" />
-    <File Path="GenDocs/upstream-log.ko.md" />
-    <File Path="GenDocs/upstream-log.md" />
-    <File Path="GenDocs/verification-checklist.hash.json" />
-    <File Path="GenDocs/verification-checklist.ko.hash.json" />
-    <File Path="GenDocs/verification-checklist.ko.md" />
-    <File Path="GenDocs/verification-checklist.md" />
+    <File Path="GenDocs/User/windows-mcp-config-gui.ko.md" />
+    <File Path="GenDocs/User/windows-mcp-config-gui.md" />
+    <File Path="GenDocs/Agent/port-verification.hash.json" />
+    <File Path="GenDocs/Agent/port-verification.ko.hash.json" />
+    <File Path="GenDocs/Agent/port-verification.ko.md" />
+    <File Path="GenDocs/Agent/port-verification.md" />
+    <File Path="GenDocs/Agent/upstream-log.hash.json" />
+    <File Path="GenDocs/Agent/upstream-log.ko.hash.json" />
+    <File Path="GenDocs/Agent/upstream-log.ko.md" />
+    <File Path="GenDocs/Agent/upstream-log.md" />
+    <File Path="GenDocs/Agent/verification-checklist.hash.json" />
+    <File Path="GenDocs/Agent/verification-checklist.ko.hash.json" />
+    <File Path="GenDocs/Agent/verification-checklist.ko.md" />
+    <File Path="GenDocs/Agent/verification-checklist.md" />
   </Folder>
   <Folder Name="/GenDocs/images/">
     <File Path="GenDocs/images/config-gui-authorization.png" />
     <File Path="GenDocs/images/config-gui-server.png" />
   </Folder>
   <Folder Name="/GenDocs/troubleshooting/">
-    <File Path="GenDocs/troubleshooting/windows-mcp.hash.json" />
-    <File Path="GenDocs/troubleshooting/windows-mcp.ko.hash.json" />
-    <File Path="GenDocs/troubleshooting/windows-mcp.ko.md" />
-    <File Path="GenDocs/troubleshooting/windows-mcp.md" />
+    <File Path="GenDocs/Agent/troubleshooting/windows-mcp.hash.json" />
+    <File Path="GenDocs/Agent/troubleshooting/windows-mcp.ko.hash.json" />
+    <File Path="GenDocs/Agent/troubleshooting/windows-mcp.ko.md" />
+    <File Path="GenDocs/Agent/troubleshooting/windows-mcp.md" />
   </Folder>
 </Solution>
