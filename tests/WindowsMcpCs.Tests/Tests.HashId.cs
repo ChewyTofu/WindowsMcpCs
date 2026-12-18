@@ -20,15 +20,21 @@ public static class HashIdTests
 
     private static (int Code, string Out) RunHash(params string[] args)
     {
-        var old = Console.Out;
+        var oldOut = Console.Out;
+        var oldError = Console.Error;
         using var writer = new StringWriter();
         Console.SetOut(writer);
+        Console.SetError(writer);
         try
         {
             var code = global::HashId.HashIdTool.Run(args);
             return (code, writer.ToString());
         }
-        finally { Console.SetOut(old); }
+        finally
+        {
+            Console.SetOut(oldOut);
+            Console.SetError(oldError);
+        }
     }
 
     public static int Run()
@@ -144,6 +150,33 @@ public static class HashIdTests
                 regenCode == 0 && File.Exists(regPath) &&
                 getAgainCode == 0 && getAgainOut.Contains("body two"),
                 getAgainOut.Trim());
+
+            // check reports a section whose body is empty in both pair
+            // documents, with no sync or stale-registry noise. Restore
+            // the define lost with the deleted registry first.
+            var (restoreDefineCode, _) = RunHash(Reg(
+                "define", "--repo", "repo", "--id", defineId, "body one"));
+            foreach (var path in new[] { koJson, enJson })
+            {
+                var pairDoc = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+                pairDoc["order"]!.AsArray().Add("abc123");
+                pairDoc["sections"]!.AsObject()["abc123"] = new JsonObject
+                {
+                    ["level"] = 2,
+                    ["title"] = "Empty",
+                    ["body"] = " \n",
+                };
+                File.WriteAllText(path, pairDoc.ToJsonString(),
+                    new UTF8Encoding(false));
+            }
+            var (emptyUpdateCode, _) = RunHash(Reg("update"));
+            var (emptyCheckCode, emptyCheckOut) = RunHash(Reg("check"));
+            Check("check reports empty section",
+                restoreDefineCode == 0 && emptyUpdateCode == 0 &&
+                emptyCheckCode != 0 &&
+                emptyCheckOut.Contains("empty section [abc123]") &&
+                emptyCheckOut.Contains("2 problems"),
+                emptyCheckOut.Trim());
 
             // user documents carry no hashes: convert refuses
             var userMd = Path.Combine(repo, "user.ko.md");

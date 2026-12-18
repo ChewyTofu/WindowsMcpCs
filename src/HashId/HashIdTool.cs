@@ -32,7 +32,7 @@ namespace HashId;
 public sealed class HashIdException(string message) : Exception(message);
 
 internal sealed record SectionItem(string Id, string Repository, string Document,
-    string Title);
+    string Title, string Body);
 
 internal sealed record JsonSection(string Id, int Level, string Title, string Body);
 
@@ -272,7 +272,8 @@ public static partial class HashIdTool
                     seen.TryAdd(sec.Id, key);
                     foreach (Match m in RefRe().Matches(sec.Title + sec.Body))
                         referenced.Add(m.Groups[1].Value);
-                    found[(repo, "agent")].Add(new SectionItem(sec.Id, repo, rel, sec.Title));
+                    found[(repo, "agent")].Add(
+                        new SectionItem(sec.Id, repo, rel, sec.Title, sec.Body));
                 }
             }
         }
@@ -352,6 +353,11 @@ public static partial class HashIdTool
         var repos = LoadConfig(root);
         var scan = Scan(repos);
         var problems = scan.Problems;
+        foreach (var items in scan.Found.Values)
+            foreach (var it in items)
+                if (string.IsNullOrWhiteSpace(it.Body))
+                    problems.Add(
+                        $"empty section [{it.Id}]: {it.Repository}/{it.Document}");
         var byDoc = new Dictionary<string, HashSet<string>>();
         foreach (var items in scan.Found.Values)
             foreach (var it in items)
