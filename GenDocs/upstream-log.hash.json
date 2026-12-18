@@ -1,0 +1,32 @@
+{
+  "format": "hash-document/1",
+  "audience": "agent",
+  "order": [
+    "9bf709",
+    "76d4a4",
+    "3f4d0b",
+    "2f6725"
+  ],
+  "sections": {
+    "9bf709": {
+      "level": 1,
+      "title": "Upstream log",
+      "body": "\n[한국어](upstream-log.ko.md)\n\n> This project was built 100% by AI.\n\n> Audience: this document is for agents.\n\nThis records upstream (CursorTouch/Windows-MCP) commits that were reviewed, applied, or skipped.\nAn upstream change is reviewed as a diff, and the approved behavior is implemented here directly in C#.\nThe procedure is in [AGENTS.md](../AGENTS.md).\nThis document records only whether each commit was applied and why.\n\n"
+    },
+    "76d4a4": {
+      "level": 2,
+      "title": "Porting baseline",
+      "body": "\n- The six upstream commits already applied to the Python fork at porting time (2026-12-18) are listed below, and their behavior is included in this repository.\n- Later upstream commits have not been reviewed yet.\n\n"
+    },
+    "3f4d0b": {
+      "level": 2,
+      "title": "Applied",
+      "body": "\n| Upstream commit | Change                            | Status                              |\n|-----------------|-----------------------------------|-------------------------------------|\n| `10ec341`       | Registry hive path handling fix   | Applied, 166 related tests passed   |\n| `8d1ad9e`       | Reject Type blocked by a modal    | Applied, 17 related tests passed    |\n| `81f7d27`       | IME composition state notice      | Applied, 32 related tests passed    |\n| `b4145f2`       | Shortcut input-block detection    | Applied, 25 related tests passed    |\n| `2dd5c05`       | PowerShell CLIXML encoding fix    | Applied, 14 related tests passed    |\n| `b4733e6`       | Watchdog retry wait fix           | Applied, 19 related tests passed    |\n\nThe test counts above are from when they were applied to the Python fork.\nIn this repository the same behavior is verified by the full test runner passing.\n\n"
+    },
+    "2f6725": {
+      "level": 2,
+      "title": "Not yet applied",
+      "body": "\nNone.\n"
+    }
+  }
+}
