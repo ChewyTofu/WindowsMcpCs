@@ -18,7 +18,7 @@
     "c3a398": {
       "level": 1,
       "title": "WindowsMcpCs",
-      "body": "\n[English](README.md)\n\n> 이 프로젝트는 100% AI가 만들었습니다.\n\n> 대상: 사용자용 문서입니다.\n\n이 프로젝트는 upstream인 [CursorTouch/Windows-MCP](https://github.com/CursorTouch/Windows-MCP)의 Python 구현을 C#으로 포팅해 이어가는 MCP 서버입니다.\n원래 프로젝트의 도구와 동작을 이어가면서 PC 데스크톱 도구와 명령 실행을 제공합니다.\n기존 `%USERPROFILE%\\.windows-mcp\\config.toml`을 그대로 읽으므로 전송 방식, 호스트, 포트, 인증 키, 도구 제외, 인가 모드가 유지됩니다.\n연결 과정은 [local-connection-log.ko.md](https://github.com/ChewyTofu/muse-local-setup-log/blob/main/GenDocs/local-connection-log.ko.md)를 참고하세요.\n이 문서는 그 과정을 반복하지 않습니다.\n도구별 인자와 호출 방법은 이 문서에 복사하지 않습니다.\n그 원본은 서버가 `tools/list`로 주는 도구 설명과 `inputSchema`입니다.\n\n"
+      "body": "\n[English](README.md)\n\n> 이 프로젝트는 100% AI가 만들었습니다.\n\n> 대상: 사용자용 문서입니다.\n\n이 프로젝트는 upstream인 [CursorTouch/Windows-MCP](https://github.com/CursorTouch/Windows-MCP)의 Python 구현을 C#으로 포팅해 이어가는 MCP 서버입니다.\n원래 프로젝트의 도구와 동작을 이어가면서 PC 데스크톱 도구와 명령 실행을 제공합니다.\n기존 `%USERPROFILE%\\.windows-mcp\\config.toml`을 그대로 읽으므로 전송 방식, 호스트, 포트, 인증 키, 도구 제외, 인가 모드가 유지됩니다.\n연결 과정은 [local-connection-log.ko.md](https://github.com/ChewyTofu/muse-local-setup-log/blob/main/GenDocs/Agent/local-connection-log.ko.md)를 참고하세요.\n이 문서는 그 과정을 반복하지 않습니다.\n도구별 인자와 호출 방법은 이 문서에 복사하지 않습니다.\n그 원본은 서버가 `tools/list`로 주는 도구 설명과 `inputSchema`입니다.\n\n"
     },
     "757e67": {
       "level": 2,
@@ -48,7 +48,7 @@
     "08b257": {
       "level": 2,
       "title": "도구",
-      "body": "\n데스크톱 확인·조작, 명령 실행, 파일, 클립보드 등 기존 도구 전부에 해시 도구 `HashId`가 모듈(`src/HashId`)로 추가됐습니다.\nProcess/Registry는 config의 `[tools] exclude`에 넣으면 목록에서 빠지며, 제외를 풀면 동작합니다.\nGUI에는 해시 도구를 넣지 않았습니다.\n도구 목록과 의미·기본값·반환 문구·오류 코드의 원본은 서버가 `tools/list`로 주는 도구 설명과 이 저장소의 도구 정의·테스트입니다.\n\n해시 도구의 원본 문서는 JSON(`order`와 해시 키 `sections`)이고,\n해시 없는 깔끔한 마크다운은 `render`로 출력합니다.\n등록 파일 위치는 config의 `[hash_id] registry_root` 또는\n호출 인자 `registry_root`로 지정합니다. 읽기 명령\n(check/get/expand/new-id/render)은 권한 설정이 필요 없고, 쓰기 명령은\n`FileSystem.write` 인가 규칙을 따릅니다.\n별도 `HashId.*` 규칙은 없습니다.\n\n"
+      "body": "\n데스크톱 확인·조작, 명령 실행, 파일, 클립보드 등 기존 도구 전부에 해시 도구 `HashId`가 모듈(`src/HashId`)로 추가됐습니다.\nProcess/Registry는 config의 `[tools] exclude`에 넣으면 목록에서 빠지며, 제외를 풀면 동작합니다.\nGUI에는 해시 도구를 넣지 않았습니다.\n도구 목록과 의미·기본값·반환 문구·오류 코드의 원본은 서버가 `tools/list`로 주는 도구 설명과 이 저장소의 도구 정의·테스트입니다.\n\n해시 도구의 원본 문서는 JSON(`order`와 해시 키 `sections`)이고,\n`render`로 출력하는 마크다운에도 절 해시가 제목 앞줄\n`<!-- h:해시 -->` 주석으로 표시되며 본문 참조 `[[h:해시]]`도 그대로 보입니다.\n등록 파일 위치는 config의 `[hash_id] registry_root` 또는\n호출 인자 `registry_root`로 지정합니다. 읽기 명령\n(check/get/expand/new-id/render)은 권한 설정이 필요 없고, 쓰기 명령은\n`FileSystem.write` 인가 규칙을 따릅니다.\n별도 `HashId.*` 규칙은 없습니다.\n\n"
     },
     "288099": {
       "level": 2,

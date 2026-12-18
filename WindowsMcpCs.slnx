@@ -45,7 +45,7 @@
     <File Path="GenDocs/images/config-gui-authorization.png" />
     <File Path="GenDocs/images/config-gui-server.png" />
   </Folder>
-  <Folder Name="/GenDocs/troubleshooting/">
+  <Folder Name="/GenDocs/Agent/troubleshooting/">
     <File Path="GenDocs/Agent/troubleshooting/windows-mcp.hash.json" />
     <File Path="GenDocs/Agent/troubleshooting/windows-mcp.ko.hash.json" />
     <File Path="GenDocs/Agent/troubleshooting/windows-mcp.ko.md" />

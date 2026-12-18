@@ -10,7 +10,7 @@
 이 프로젝트는 upstream인 [CursorTouch/Windows-MCP](https://github.com/CursorTouch/Windows-MCP)의 Python 구현을 C#으로 포팅해 이어가는 MCP 서버입니다.
 원래 프로젝트의 도구와 동작을 이어가면서 PC 데스크톱 도구와 명령 실행을 제공합니다.
 기존 `%USERPROFILE%\.windows-mcp\config.toml`을 그대로 읽으므로 전송 방식, 호스트, 포트, 인증 키, 도구 제외, 인가 모드가 유지됩니다.
-연결 과정은 [local-connection-log.ko.md](https://github.com/ChewyTofu/muse-local-setup-log/blob/main/GenDocs/local-connection-log.ko.md)를 참고하세요.
+연결 과정은 [local-connection-log.ko.md](https://github.com/ChewyTofu/muse-local-setup-log/blob/main/GenDocs/Agent/local-connection-log.ko.md)를 참고하세요.
 이 문서는 그 과정을 반복하지 않습니다.
 도구별 인자와 호출 방법은 이 문서에 복사하지 않습니다.
 그 원본은 서버가 `tools/list`로 주는 도구 설명과 `inputSchema`입니다.
@@ -336,7 +336,8 @@ GUI에는 해시 도구를 넣지 않았습니다.
 도구 목록과 의미·기본값·반환 문구·오류 코드의 원본은 서버가 `tools/list`로 주는 도구 설명과 이 저장소의 도구 정의·테스트입니다.
 
 해시 도구의 원본 문서는 JSON(`order`와 해시 키 `sections`)이고,
-해시 없는 깔끔한 마크다운은 `render`로 출력합니다.
+`render`로 출력하는 마크다운에도 절 해시가 제목 앞줄
+`<!-- h:해시 -->` 주석으로 표시되며 본문 참조 `[[h:해시]]`도 그대로 보입니다.
 등록 파일 위치는 config의 `[hash_id] registry_root` 또는
 호출 인자 `registry_root`로 지정합니다. 읽기 명령
 (check/get/expand/new-id/render)은 권한 설정이 필요 없고, 쓰기 명령은

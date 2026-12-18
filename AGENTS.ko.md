@@ -10,13 +10,13 @@
 <!-- h:bcccc6 -->
 ## 공통 규칙
 
-- 최상위 작업 규칙은 [작업 규칙](https://github.com/ChewyTofu/muse-local-setup-log/blob/main/GenDocs/work-rules.ko.md)입니다.
+- 최상위 작업 규칙은 [작업 규칙](https://github.com/ChewyTofu/muse-local-setup-log/blob/main/GenDocs/Agent/work-rules.ko.md)입니다.
 - 공통 문서 규칙과 공통 git 규칙은 [muse-local-setup-log AGENTS.ko.md](https://github.com/ChewyTofu/muse-local-setup-log/blob/main/AGENTS.ko.md)를 참조합니다.
   git 규칙은 그 문서의 Git 절입니다.
 - 이 저장소는 최상위 규칙을 따르고, 아래에는 이 저장소 고유 규칙만 따로 추가로 적습니다.
   고유 규칙이 최상위 규칙과 충돌하면 최상위 규칙을 우선합니다.
 - 공통 규칙을 이 문서에 복사하지 않습니다.
-- 작업 전에 muse-local-setup-log의 `AGENTS.ko.md`, `GenDocs/work-rules.ko.md`, 이 문서를 실제로 읽습니다.
+- 작업 전에 muse-local-setup-log의 `AGENTS.ko.md`, `GenDocs/Agent/work-rules.ko.md`, 이 문서를 실제로 읽습니다.
 
 <!-- h:39f9db -->
 ## 이 프로젝트의 구조
@@ -28,8 +28,8 @@
 - `src/WindowsMcpCs`: MCP 서버 본체입니다.
   `Mcp/`(디스패처·Batch·도구 정의), `Tools/`(도구 구현), `Authorization/`(config·인가), `Desktop/`(Win32·스크린샷·UIA), `Files/`(`/files` 전송)로 모듈과 폴더를 나눕니다.
 - `src/HashId`: 해시 도구 모듈입니다.
-  원본 문서는 JSON(`order`와 해시 키 `sections`)이고 깔끔한 마크다운은 `render`로 출력합니다.
-  본문 문자열 대체 표기는 `[[h:해시]]`입니다.
+  원본 문서는 JSON(`order`와 해시 키 `sections`)이고, `render`로 출력하는 마크다운에도 절 해시가 제목 앞줄 `<!-- h:해시 -->` 주석으로 표시됩니다.
+  본문 문자열 대체 표기는 `[[h:해시]]`이며, 마크다운에 그대로 출력됩니다.
   서버와 코드가 섞이지 않게 별도 프로젝트로 유지합니다.
   해시 도구 자체의 화면은 GUI에 넣지 않습니다.
   쓰기 명령 인가는 `FileSystem.write` 규칙을 따르고, 읽기 명령은 권한 설정이 필요 없습니다.
@@ -72,7 +72,7 @@
 - `tools/WindowsMcpConfigGui`: config GUI입니다.
 - `tests/WindowsMcpCs.Tests`: 외부 패키지 없는 테스트 러너입니다.
 - 사용자 문서는 루트 `README.ko.md`가 원본이고 `README.md`가 영어판입니다.
-- 생성·주제 문서는 `GenDocs/`에 두고, 문제 해결 문서는 `GenDocs/troubleshooting/`에 둡니다.
+- 생성·주제 문서는 `GenDocs/`에 두고, 문제 해결 문서는 `GenDocs/Agent/troubleshooting/`에 둡니다.
 - 문서 목록의 원본은 [README 문서 목록](README.ko.md#문서-목록)이며, 여기에 다시 나열하지 않습니다.
 - 문서와 프로젝트 등록은 `WindowsMcpCs.slnx`입니다.
 - 새 Markdown 문서는 README 문서 목록과 `WindowsMcpCs.slnx`에 함께 등록합니다.

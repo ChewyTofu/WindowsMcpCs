@@ -10,13 +10,13 @@
 <!-- h:bcccc6 -->
 ## Common rules
 
-- The top-level work rules are the [work rules](https://github.com/ChewyTofu/muse-local-setup-log/blob/main/GenDocs/work-rules.md).
+- The top-level work rules are the [work rules](https://github.com/ChewyTofu/muse-local-setup-log/blob/main/GenDocs/Agent/work-rules.md).
 - Common document rules and common git rules are in [muse-local-setup-log AGENTS.md](https://github.com/ChewyTofu/muse-local-setup-log/blob/main/AGENTS.md).
   The git rules are that document's Git section.
 - This repository follows the top-level rules; below are only this repository's own additional rules.
   If an own rule conflicts with a top-level rule, the top-level rule wins.
 - Do not copy common rules into this document.
-- Before working, actually read muse-local-setup-log's `AGENTS.ko.md`, `GenDocs/work-rules.ko.md`, and this document.
+- Before working, actually read muse-local-setup-log's `AGENTS.ko.md`, `GenDocs/Agent/work-rules.ko.md`, and this document.
 
 <!-- h:39f9db -->
 ## Structure of this project
@@ -28,8 +28,8 @@
 - `src/WindowsMcpCs`: the MCP server itself.
   It is split by module and folder into `Mcp/` (dispatcher, Batch, tool definitions), `Tools/` (tool implementations), `Authorization/` (config and authorization), `Desktop/` (Win32, screenshot, UIA), and `Files/` (`/files` transfer).
 - `src/HashId`: the hash tool module.
-  The original document is JSON (`order` plus `sections` keyed by hash), and clean markdown is output with `render`.
-  Body string replacement is written `[[h:hash]]`.
+  The original document is JSON (`order` plus `sections` keyed by hash), and the markdown output with `render` also shows each section hash as a `<!-- h:hash -->` comment on the line before its heading.
+  Body string replacement is written `[[h:hash]]` and is output as-is in the markdown.
   Keep it a separate project so its code does not mix with the server.
   The hash tool itself has no GUI screen.
   Write commands follow the `FileSystem.write` rule; read commands need no permission setting.
@@ -73,7 +73,7 @@
 - `tools/WindowsMcpConfigGui`: the config GUI.
 - `tests/WindowsMcpCs.Tests`: the test runner with no external packages.
 - The user document original is the root `README.ko.md`; `README.md` is the English edition.
-- Generated and topic documents go in `GenDocs/`; troubleshooting documents go in `GenDocs/troubleshooting/`.
+- Generated and topic documents go in `GenDocs/`; troubleshooting documents go in `GenDocs/Agent/troubleshooting/`.
 - The source for the document list is the [README document list](README.md#document-list); it is not repeated here.
 - Documents and projects are registered in `WindowsMcpCs.slnx`.
 - Register a new Markdown document in both the README document list and `WindowsMcpCs.slnx`.

@@ -10,7 +10,7 @@
 This project is an MCP server that ports the Python implementation of its upstream, [CursorTouch/Windows-MCP](https://github.com/CursorTouch/Windows-MCP), to C# and carries it forward.
 It keeps the original project's tools and behavior while providing PC desktop tools and command execution.
 It reads the existing `%USERPROFILE%\.windows-mcp\config.toml`, so transport, host, port, auth key, tool excludes, and authorization modes carry over unchanged.
-For the connection setup, refer to [local-connection-log.md](https://github.com/ChewyTofu/muse-local-setup-log/blob/main/GenDocs/local-connection-log.md).
+For the connection setup, refer to [local-connection-log.md](https://github.com/ChewyTofu/muse-local-setup-log/blob/main/GenDocs/Agent/local-connection-log.md).
 This document does not repeat that procedure.
 Per-tool arguments and calling conventions are not copied into this document.
 Their source is the tool description and `inputSchema` the server returns from `tools/list`.
@@ -346,7 +346,9 @@ The hash tool itself has no GUI screen.
 The source for the tool list and for tool semantics, defaults, return wording, and error codes is the tool descriptions the server returns from `tools/list`, together with this repository's tool definitions and tests.
 
 The hash tool's original document is JSON (`order` plus `sections`
-keyed by hash), and clean hash-free markdown is output with `render`.
+keyed by hash), and the markdown output with `render` also shows each
+section hash as a `<!-- h:hash -->` comment on the line before its heading,
+with body references `[[h:hash]]` shown as-is.
 The hash registry location comes from `[hash_id] registry_root` in the
 config or the `registry_root` call argument. Read commands
 (check/get/expand/new-id/render) need no permission setting; write
