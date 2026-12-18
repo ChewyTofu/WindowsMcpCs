@@ -34,9 +34,13 @@
   It is platform-independent `net10.0` and builds separately with
   `dotnet build client\WindowsMcpClient.csproj -c Release`.
   Commands are `list-tools`, `call-tool`, `batch`, `upload`, `download`, `upload-many`, and `download-many`.
-  The endpoint comes from `--endpoint`, `WINDOWS_MCP_ENDPOINT`, or a `--config` JSON file;
-  the token comes only from an environment variable
-  (default `WINDOWS_MCP_TOKEN`, changed with `--token-env`).
+  The endpoint comes from `--endpoint`, `WINDOWS_MCP_ENDPOINT`, or a `--config` JSON file.
+  The default credential path is the `token` entry of the client config file
+  (`--config`, or `~/.windows-mcp/client.json` when omitted); the environment
+  token (default `WINDOWS_MCP_TOKEN`, changed with `--token-env`) is the fallback.
+  The additional `--credential-source muse-connector` path works only inside
+  Muse, fetching a connector surrogate fresh on every run for the Bearer
+  header. The client never sees the real key and never caches or logs the surrogate.
   The timeout defaults to 300 seconds per request; change it with `--timeout-seconds`.
   Run examples live in the [README client section](README.md#client).
   A `list-tools` call to the local server without a token returning HTTP 401 is the

@@ -1,4 +1,6 @@
+using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -7,6 +9,13 @@ using System.Text.Json.Nodes;
 // WindowsMcpCs agent client. Platform-independent (net10.0).
 // Endpoint, bearer token and timeout come from arguments, environment, or a
 // JSON config file (--config). Nothing is hardcoded.
+// Credential source: by default the token is read from the client config
+// file (like the server reads auth_key from its config file), falling back
+// to the environment token. Works for any agent.
+// With --credential-source muse-connector the client instead asks the Muse
+// connector auth socket for a surrogate value and sends it as the bearer
+// token; the Muse runtime swaps in the real key on the way out, so this
+// client never sees the real key. That mode only works inside Muse.
 // Timeout: default 300 seconds per request; change with --timeout-seconds.
 internal static class Program
 {
@@ -17,7 +26,7 @@ internal static class Program
         try
         {
             var opt = Options.Parse(args);
-            using var client = new McpClient(opt.Endpoint, opt.Token, opt.TimeoutSeconds);
+            using var client = new McpClient(opt.Endpoint, await opt.ResolveTokenAsync(), opt.TimeoutSeconds, opt.Proxy);
             switch (opt.Command)
             {
                 case "list-tools":
@@ -74,8 +83,15 @@ internal static class Program
         Global options:
           --endpoint <url>          MCP endpoint, e.g. https://host/mcp (or env WINDOWS_MCP_ENDPOINT)
           --token-env <name>        environment variable holding the bearer token (default WINDOWS_MCP_TOKEN)
+          --credential-source <s>   config (default), env, or muse-connector (surrogate from the Muse connector)
+          --muse-connector-name <n> connector name for muse-connector mode (default custom.windows-mcp)
+          --muse-authd-socket <p>   auth socket path (default env JARVIS_AUTHD_SOCK, else /run/hatch/auth/authd.sock)
+          --proxy <url>             HTTP proxy URL for reaching the endpoint (or env WINDOWS_MCP_PROXY)
           --timeout-seconds <n>     per-request timeout (default 300)
-          --config <file>           JSON config: {"endpoint": "...", "tokenEnv": "...", "timeoutSeconds": 300}
+          --config <file>           JSON config (default ~/.windows-mcp/client.json when present):
+                                    {"endpoint": "...", "token": "...", "tokenEnv": "...", "timeoutSeconds": 300,
+                                    "credentialSource": "config", "museConnectorName": "...",
+                                    "museAuthdSocket": "...", "proxy": "..."}
         Commands:
           list-tools
           call-tool --name <tool> --arguments-file <json>
@@ -92,6 +108,11 @@ internal static class Program
         public string Command = "";
         public string Endpoint = "";
         public string? Token;
+        public string? ConfigToken;
+        public string CredentialSource = "config";
+        public string MuseConnectorName = "custom.windows-mcp";
+        public string? MuseAuthdSocket;
+        public string? Proxy;
         public int TimeoutSeconds = DefaultTimeoutSeconds;
         private readonly Dictionary<string, string> _values = new();
         private readonly HashSet<string> _flags = new();
@@ -122,17 +143,33 @@ internal static class Program
                 {
                     case "endpoint": opt.Endpoint = value; break;
                     case "token-env": tokenEnv = value; break;
+                    case "credential-source": opt.CredentialSource = value; opt._values["credential-source"] = value; break;
+                    case "muse-connector-name": opt.MuseConnectorName = value; opt._values["muse-connector-name"] = value; break;
+                    case "muse-authd-socket": opt.MuseAuthdSocket = value; opt._values["muse-authd-socket"] = value; break;
+                    case "proxy": opt.Proxy = value; break;
                     case "timeout-seconds": opt.TimeoutSeconds = int.Parse(value); break;
                     case "config": configPath = value; break;
                     default: opt._values[name] = value; break;
                 }
             }
-            if (configPath is not null)
+            var explicitConfig = configPath is not null;
+            configPath ??= Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                ".windows-mcp", "client.json");
+            if (explicitConfig || File.Exists(configPath))
             {
                 var cfg = JsonNode.Parse(File.ReadAllText(configPath)) as JsonObject
                     ?? throw new ArgumentException("config must be a JSON object");
                 if (opt.Endpoint.Length == 0) opt.Endpoint = cfg["endpoint"]?.GetValue<string>() ?? "";
                 if (cfg["tokenEnv"]?.GetValue<string>() is { } te) tokenEnv = te;
+                opt.ConfigToken = cfg["token"]?.GetValue<string>();
+                if (!opt._values.ContainsKey("credential-source") &&
+                    cfg["credentialSource"]?.GetValue<string>() is { } cs) opt.CredentialSource = cs;
+                if (!opt._values.ContainsKey("muse-connector-name") &&
+                    cfg["museConnectorName"]?.GetValue<string>() is { } cn) opt.MuseConnectorName = cn;
+                if (!opt._values.ContainsKey("muse-authd-socket") &&
+                    cfg["museAuthdSocket"]?.GetValue<string>() is { } ms) opt.MuseAuthdSocket = ms;
+                if (cfg["proxy"]?.GetValue<string>() is { } px) opt.Proxy ??= px;
                 if (cfg["timeoutSeconds"] is { } ts) opt.TimeoutSeconds = ts.GetValue<int>();
             }
             if (opt.Endpoint.Length == 0)
@@ -141,8 +178,27 @@ internal static class Program
                 throw new ArgumentException("--endpoint, config endpoint, or WINDOWS_MCP_ENDPOINT is required");
             if (opt.TimeoutSeconds <= 0)
                 throw new ArgumentException("--timeout-seconds must be positive");
+            opt.Proxy ??= Environment.GetEnvironmentVariable("WINDOWS_MCP_PROXY");
+            if (opt.CredentialSource is not ("config" or "env" or "muse-connector"))
+                throw new ArgumentException("--credential-source must be config, env, or muse-connector");
             opt.Token = Environment.GetEnvironmentVariable(tokenEnv);
             return opt;
+        }
+
+        public async Task<string?> ResolveTokenAsync()
+        {
+            // Priority: config file token first (default), environment token
+            // as fallback. Explicit env source reads only the environment.
+            if (CredentialSource == "config") return ConfigToken ?? Token;
+            if (CredentialSource == "env") return Token;
+            var endpoint = new Uri(Endpoint);
+            if (endpoint.Scheme != "https")
+                throw new ArgumentException(
+                    "muse-connector mode needs an https endpoint; the surrogate is only swapped in on https requests");
+            var socketPath = MuseAuthdSocket
+                ?? Environment.GetEnvironmentVariable("JARVIS_AUTHD_SOCK")
+                ?? "/run/hatch/auth/authd.sock";
+            return await MuseSurrogate.FetchAsync(socketPath, MuseConnectorName, TimeoutSeconds);
         }
     }
 }
@@ -155,10 +211,13 @@ internal sealed class McpClient : IDisposable
     private string _protocol = "2025-11-25";
     private int _sequence;
 
-    public McpClient(string endpoint, string? token, int timeoutSeconds)
+    public McpClient(string endpoint, string? token, int timeoutSeconds, string? proxy = null)
     {
         _endpoint = new Uri(endpoint);
-        _http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+        var handler = new HttpClientHandler { AllowAutoRedirect = false };
+        if (!string.IsNullOrEmpty(proxy))
+            handler.Proxy = new WebProxy(proxy);
+        _http = new HttpClient(handler)
         {
             Timeout = TimeSpan.FromSeconds(timeoutSeconds),
         };
@@ -381,5 +440,81 @@ internal sealed class McpClient : IDisposable
         }
         return JsonNode.Parse(Encoding.UTF8.GetString(bytes.ToArray())) as JsonObject
             ?? throw new InvalidOperationException("bad manifest line");
+    }
+}
+
+// Fetches a credential surrogate from the Muse connector auth socket.
+// The returned value is not the real key: the Muse runtime replaces it
+// with the real credential only on an approved https request to the
+// registered host. Never log or persist the surrogate.
+internal static class MuseSurrogate
+{
+    public static async Task<string> FetchAsync(string socketPath, string connectorName, int timeoutSeconds)
+    {
+        if (!File.Exists(socketPath))
+            throw new InvalidOperationException(
+                $"Muse auth socket not found: {socketPath} (muse-connector mode only works inside Muse)");
+        var payload = new JsonObject { ["name"] = connectorName }.ToJsonString();
+        var request =
+            "POST /v1/credentials/surrogate HTTP/1.1\r\n" +
+            "Host: authd.local\r\n" +
+            "Content-Type: application/json\r\n" +
+            $"Content-Length: {Encoding.UTF8.GetByteCount(payload)}\r\n" +
+            "Connection: close\r\n\r\n" + payload;
+        using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
+        await socket.ConnectAsync(new UnixDomainSocketEndPoint(socketPath), cts.Token);
+        await socket.SendAsync(Encoding.UTF8.GetBytes(request), SocketFlags.None, cts.Token);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[8192];
+        int read;
+        while ((read = await socket.ReceiveAsync(chunk, SocketFlags.None, cts.Token)) > 0)
+            buffer.Write(chunk, 0, read);
+        var raw = Encoding.UTF8.GetString(buffer.ToArray());
+        var split = raw.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+        if (split < 0)
+            throw new InvalidOperationException("Muse auth socket returned a malformed HTTP response");
+        var head = raw[..split];
+        var statusLine = head.Split("\r\n")[0].Split(' ');
+        if (statusLine.Length < 2 || !int.TryParse(statusLine[1], out var status))
+            throw new InvalidOperationException("Muse auth socket returned a malformed status line");
+        var body = raw[(split + 4)..];
+        if (head.Contains("transfer-encoding: chunked", StringComparison.OrdinalIgnoreCase))
+            body = DecodeChunked(body);
+        if (status != 200)
+            throw new InvalidOperationException($"Muse auth socket returned HTTP {status}");
+        var entries = (JsonNode.Parse(body) as JsonObject)?["credentials"] as JsonArray
+            ?? throw new InvalidOperationException("Muse auth socket response has no credentials array");
+        foreach (var entry in entries)
+        {
+            if (entry?["name"]?.GetValue<string>() != "access_token") continue;
+            var placement = entry["placement"]?.GetValue<string>();
+            if (placement != "bearer_header")
+                throw new InvalidOperationException(
+                    $"unsupported credential placement for muse-connector mode: {placement ?? "<none>"} (only bearer_header)");
+            var surrogate = entry["surrogate"]?.GetValue<string>()?.Trim() ?? "";
+            if (!surrogate.StartsWith("hsurr:", StringComparison.Ordinal))
+                throw new InvalidOperationException("Muse auth socket returned a non-surrogate value");
+            return surrogate;
+        }
+        throw new InvalidOperationException($"no access_token surrogate for connector {connectorName}");
+    }
+
+    private static string DecodeChunked(string body)
+    {
+        var result = new StringBuilder();
+        var pos = 0;
+        while (pos < body.Length)
+        {
+            var eol = body.IndexOf("\r\n", pos, StringComparison.Ordinal);
+            if (eol < 0) break;
+            var sizeText = body[pos..eol].Split(';')[0].Trim();
+            if (!int.TryParse(sizeText, System.Globalization.NumberStyles.HexNumber, null, out var size))
+                throw new InvalidOperationException("malformed chunked response from Muse auth socket");
+            if (size == 0) break;
+            result.Append(body.AsSpan(eol + 2, size));
+            pos = eol + 2 + size + 2;
+        }
+        return result.ToString();
     }
 }

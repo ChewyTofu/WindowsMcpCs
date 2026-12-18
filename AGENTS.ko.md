@@ -33,8 +33,13 @@
 - `client/WindowsMcpClient.csproj`: 서버를 호출하는 에이전트 클라이언트입니다.
   `net10.0` 플랫폼 무관이며 `dotnet build client\WindowsMcpClient.csproj -c Release`로 따로 빌드합니다.
   명령은 `list-tools`, `call-tool`, `batch`, `upload`, `download`, `upload-many`, `download-many`입니다.
-  엔드포인트는 `--endpoint`·`WINDOWS_MCP_ENDPOINT`·`--config` JSON으로, 토큰은 환경 변수
-  (기본 `WINDOWS_MCP_TOKEN`, `--token-env`로 변경)에서만 가져옵니다.
+  엔드포인트는 `--endpoint`·`WINDOWS_MCP_ENDPOINT`·`--config` JSON으로 가져옵니다.
+  자격 증명 기본 경로는 클라이언트 설정 파일(`--config`, 생략 시
+  `~/.windows-mcp/client.json`)의 `token` 항목이고, 환경 변수 토큰
+  (기본 `WINDOWS_MCP_TOKEN`, `--token-env`로 변경)은 후순위입니다.
+  추가 경로 `--credential-source muse-connector`는 Muse 안에서만
+  커넥터 대리 문자열을 실행할 때마다 새로 받아 Bearer 헤더로 씁니다.
+  실제 키는 클라이언트가 보지 못하고 대리 문자열을 캐시·기록하지 않습니다.
   제한 시간은 요청마다 기본 300초이며 `--timeout-seconds`로 바꿉니다.
   실행 예시의 원본은 [README 클라이언트 절](README.ko.md#클라이언트)입니다.
   토큰 없이 로컬 서버에 `list-tools`를 보내면 HTTP 401이 정상적인 인증 경계 확인이며,

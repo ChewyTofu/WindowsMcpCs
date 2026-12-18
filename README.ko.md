@@ -131,13 +131,29 @@ client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<호스트>/m
 ```
 
 - 엔드포인트는 `--endpoint`, 환경 변수 `WINDOWS_MCP_ENDPOINT`,
-  또는 `--config <파일>`의 JSON(`endpoint`, `tokenEnv`, `timeoutSeconds`)으로 줍니다.
+  또는 `--config <파일>`의 JSON(`endpoint`, `token`, `tokenEnv`, `timeoutSeconds`,
+  `credentialSource`, `museConnectorName`, `museAuthdSocket`, `proxy`)으로 줍니다.
+  `--config`를 생략하면 `~/.windows-mcp/client.json`이 있을 때 그 파일을 읽습니다.
   주소와 포트를 코드나 문서에 하드코딩하지 않고 실제 config와 연결 상태에서 가져옵니다.
   같은 PC에서 부를 때는 `http://127.0.0.1:<config의 포트>/mcp` 형태입니다.
-- 인증 토큰은 환경 변수에서만 읽습니다.
-  기본 변수 이름은 `WINDOWS_MCP_TOKEN`이고 `--token-env <이름>`으로 바꿉니다.
-  토큰 값을 인자, config 파일, 문서에 적지 않습니다.
+- 자격 증명 기본 경로는 서버가 config 파일에서 `auth_key`를 읽는 것과 같게,
+  클라이언트 설정 파일의 `token` 항목입니다.
+  우선순위는 설정 파일 토큰, 그다음 환경 변수 토큰입니다.
+  환경 변수 이름은 기본 `WINDOWS_MCP_TOKEN`이고 `--token-env <이름>`으로 바꿉니다.
+  `--credential-source env`를 명시하면 환경 변수에서만 읽습니다.
+  토큰 값을 인자나 문서에 적지 않고, 토큰이 든 설정 파일은 저장소에 커밋하지 않습니다
+  (`.gitignore`가 `client.json`, `windows-mcp-client.json`, `.windows-mcp/`를 막습니다).
   토큰이 없거나 어긋나면 서버가 HTTP 401을 반환합니다.
+- 추가 경로로 `--credential-source muse-connector`가 있습니다.
+  Muse 안에서만 동작하며, 커넥터 인증 소켓에서 대리 문자열을 받아
+  Bearer 헤더로 보냅니다. 실제 키는 클라이언트가 보지 못하고,
+  Muse 런타임이 등록된 호스트로 나가는 https 요청에서 교체합니다.
+  대리 문자열은 파일에 캐시하지 않고 실행할 때마다 새로 받으며, 로그에 남기지 않습니다.
+  커넥터 이름은 `--muse-connector-name`(기본 `custom.windows-mcp`),
+  소켓 경로는 `--muse-authd-socket`(기본 환경 변수 `JARVIS_AUTHD_SOCK`,
+  없으면 `/run/hatch/auth/authd.sock`)으로 바꿉니다.
+  소켓이 없거나 자격 증명 배치가 Bearer 헤더가 아니면 명확한 오류로 실패합니다.
+  프록시가 필요한 환경에서는 `--proxy <url>`(또는 환경 변수 `WINDOWS_MCP_PROXY`)로 줍니다.
 - 제한 시간은 요청마다 기본 300초이며 `--timeout-seconds <초>`로 바꿉니다.
 
 ```cmd
@@ -160,7 +176,12 @@ client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<호스트>/m
 `upload-many`, `download-many`가 모두 성공했고 전송 파일은 sha256이 일치했습니다.
 토큰이 없거나 어긋난 `list-tools`와 토큰 없는 `upload`는 거부됐습니다.
 실행 중인 서버와 실제 토큰의 조합은 확인 범위에 없으며,
-그 확인은 사용자가 환경 변수에 실제 토큰을 설정해야 합니다.
+그 확인은 사용자가 설정 파일이나 환경 변수에 실제 토큰을 설정해야 합니다.
+대신 2026-12-18에 Muse VM에서 SDK 11.0.101로 이 클라이언트(`net10.0`)를 빌드해
+`--credential-source muse-connector`로 실행 중인 서버에 붙는 것을 확인했습니다.
+`list-tools` 22개, `batch`(ControlStatus와 HashId check), 파일 업로드·다운로드
+sha256 일치가 성공했습니다. 설정 파일 토큰과 환경 변수 토큰에 더미 값을 넣은
+호출은 HTTP 401로 거부됐습니다.
 
 새 클론 빌드는 2026-12-18에 로컬 저장소를 임시 폴더로 새로 클론해 확인했습니다.
 클론 직후에는 `bin`, `obj`, 실행 파일이 없었고,

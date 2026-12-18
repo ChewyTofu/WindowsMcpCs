@@ -130,14 +130,32 @@ client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<host>/mcp li
 ```
 
 - Give the endpoint with `--endpoint`, the `WINDOWS_MCP_ENDPOINT` environment variable,
-  or a `--config <file>` JSON object (`endpoint`, `tokenEnv`, `timeoutSeconds`).
+  or a `--config <file>` JSON object (`endpoint`, `token`, `tokenEnv`, `timeoutSeconds`,
+  `credentialSource`, `museConnectorName`, `museAuthdSocket`, `proxy`).
+  Without `--config`, `~/.windows-mcp/client.json` is read when it exists.
   Do not hardcode the address or port in code or documents; take them from the actual
   config and connection state.
   From the same PC the form is `http://127.0.0.1:<port from config>/mcp`.
-- The auth token is read only from an environment variable.
-  The default variable is `WINDOWS_MCP_TOKEN`; change it with `--token-env <name>`.
-  Never put the token value in an argument, a config file, or a document.
+- The default credential path mirrors the server reading `auth_key` from its
+  config file: the `token` entry of the client config file.
+  Priority is config-file token first, then the environment token.
+  The environment variable defaults to `WINDOWS_MCP_TOKEN`; change it with `--token-env <name>`.
+  Explicit `--credential-source env` reads only the environment.
+  Never put the token value in an argument or a document, and never commit a
+  config file holding a token (`.gitignore` blocks `client.json`,
+  `windows-mcp-client.json`, and `.windows-mcp/`).
   With no token, or a mismatched one, the server returns HTTP 401.
+- An additional path is `--credential-source muse-connector`.
+  It works only inside Muse: the client fetches a surrogate value from the
+  connector auth socket and sends it as the Bearer header. The client never
+  sees the real key; the Muse runtime swaps it in on the https request to
+  the registered host. The surrogate is fetched fresh on every run, never
+  cached to a file, and never logged.
+  Change the connector name with `--muse-connector-name` (default
+  `custom.windows-mcp`) and the socket path with `--muse-authd-socket`
+  (default env `JARVIS_AUTHD_SOCK`, else `/run/hatch/auth/authd.sock`).
+  A missing socket or a non-Bearer credential placement fails with a clear error.
+  Where a proxy is required, pass `--proxy <url>` (or env `WINDOWS_MCP_PROXY`).
 - The timeout defaults to 300 seconds per request; change it with `--timeout-seconds <seconds>`.
 
 ```cmd
@@ -164,7 +182,13 @@ matched by sha256.
 were rejected.
 The combination of the running server and the real token is outside that
 verified scope; checking it requires the user to set the real token in the
-environment variable.
+config file or the environment variable.
+Separately, on 2026-12-18 this client (`net10.0`) was built in the Muse VM
+with SDK 11.0.101 and connected to the running server with
+`--credential-source muse-connector`: `list-tools` returned 22 tools,
+`batch` (ControlStatus and HashId check) succeeded, and file upload/download
+matched by sha256. Dummy config-file and environment tokens were rejected
+with HTTP 401.
 
 A fresh-clone build was verified on 2026-12-18 by cloning the local
 repository into a temporary folder.

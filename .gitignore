@@ -31,3 +31,5 @@ id_ed25519
 id_ed25519.*
 .windows-mcp/
 config.toml
+client.json
+windows-mcp-client.json
