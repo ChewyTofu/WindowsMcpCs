@@ -118,15 +118,15 @@ public static class HashIdTests
                 getOut.Contains("body two"),
                 getOut.Trim());
 
-            // registry caches plain location + index per hash
+            // registry caches plain location only per hash
             var regPath = Path.Combine(registry, "repo", "agent", "registry.json");
             var reg = JsonNode.Parse(File.ReadAllText(regPath))!.AsObject();
             var entry = reg["section"]!.AsObject()[order[2]]!.AsObject();
-            Check("registry caches file location and index",
+            Check("registry caches repository and document only",
                 entry["repository"]!.GetValue<string>() == "repo" &&
                 entry["document"]!.GetValue<string>() == "doc.ko.hash.json" &&
-                entry["index"]!.GetValue<int>() == 2 &&
-                entry.Count == 3 && !reg.ContainsKey("order"),
+                entry.Count == 2 && !entry.ContainsKey("index") &&
+                !reg.ContainsKey("order"),
                 entry.ToJsonString());
             Check("registry define holds no location strings",
                 reg["define"]!.AsObject().All(kv =>

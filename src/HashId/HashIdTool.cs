@@ -16,11 +16,11 @@
 //   hash-registry/<repository>/user/registry.json
 // Each registry.json is a cache of where every existing hash lives:
 // define (id -> substitution string) and section (id -> repository
-// name, document file path relative to that repository root, section
-// index in the document order). Nothing else is cached: title and body
-// live in the document itself. Location and index are plain values, never
-// define IDs, so get can open the document and return the section body
-// directly. User documents carry no hashes; check enforces that.
+// name and document file path relative to that repository root).
+// Nothing else is cached: title and body live in the document itself.
+// The location is a plain value, never a define ID, so get can open
+// the document and return the section by its hash key directly.
+// User documents carry no hashes; check enforces that.
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -32,7 +32,7 @@ namespace HashId;
 public sealed class HashIdException(string message) : Exception(message);
 
 internal sealed record SectionItem(string Id, string Repository, string Document,
-    string Title, int Index);
+    string Title);
 
 internal sealed record JsonSection(string Id, int Level, string Title, string Body);
 
@@ -265,15 +265,14 @@ public static partial class HashIdTool
                 }
                 var pair = Regex.Replace(rel, @"\.ko\.hash\.json$|\.hash\.json$", "");
                 var key = $"{repo}/{pair}";
-                for (var i = 0; i < doc.Sections.Count; i++)
+                foreach (var sec in doc.Sections)
                 {
-                    var sec = doc.Sections[i];
                     if (seen.TryGetValue(sec.Id, out var prev) && prev != key)
                         problems.Add($"duplicate id [{sec.Id}]: {prev} and {repo}/{rel}");
                     seen.TryAdd(sec.Id, key);
                     foreach (Match m in RefRe().Matches(sec.Title + sec.Body))
                         referenced.Add(m.Groups[1].Value);
-                    found[(repo, "agent")].Add(new SectionItem(sec.Id, repo, rel, sec.Title, i));
+                    found[(repo, "agent")].Add(new SectionItem(sec.Id, repo, rel, sec.Title));
                 }
             }
         }
@@ -302,13 +301,12 @@ public static partial class HashIdTool
                     if (!item.Document.Contains(".ko.") ||
                         existing.Contains(".ko.")) continue;
                 }
-                // Plain location cache: repository, document file path
-                // and section index, readable without any define lookup.
+                // Plain location cache: repository and document file
+                // path only, readable without any define lookup.
                 section[item.Id] = new JsonObject
                 {
                     ["repository"] = item.Repository,
                     ["document"] = item.Document,
-                    ["index"] = item.Index,
                 };
             }
             // Drop auto-generated defines from the old format (repository
@@ -410,15 +408,12 @@ public static partial class HashIdTool
             var define = reg["define"]!.AsObject();
             if (section.TryGetPropertyValue(id, out var secNode))
             {
-                // Cached location: document file path + section index.
+                // Cached location: document file path. The section is
+                // found by its hash key inside that document.
                 var doc = secNode!["document"]!.GetValue<string>();
-                var index = secNode["index"]?.GetValue<int>() ?? -1;
                 var defines = DefineMap(root, repos);
                 var jsonDoc = LoadJsonDocument(Path.Combine(repos[repo], doc));
-                var sec = (index >= 0 && index < jsonDoc.Sections.Count &&
-                           jsonDoc.Sections[index].Id == id)
-                    ? jsonDoc.Sections[index]
-                    : jsonDoc.Sections.FirstOrDefault(x => x.Id == id)
+                var sec = jsonDoc.Sections.FirstOrDefault(x => x.Id == id)
                     ?? throw new HashIdException($"section [{id}] not in {repo}/{doc} (run update)");
                 var rendered = RenderSection(sec, defines);
                 Console.Out.Write(rendered.EndsWith('\n') ? rendered : rendered + "\n");
