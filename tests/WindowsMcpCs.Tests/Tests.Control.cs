@@ -1,3 +1,4 @@
+using System.Drawing;
 using WindowsMcpCs.Desktop;
 
 namespace WindowsMcpCs.Tests;
@@ -438,6 +439,8 @@ public static class ControlTests
             }
         }
 
+        OverlayArtChecks();
+
         // Virtual desktops: shape only (COM may be unavailable in a session).
         {
             try
@@ -499,5 +502,113 @@ public static class ControlTests
         }
 
         InputLedger.ResetForTests();
+    }
+
+    /// <summary>
+    /// Overlay artwork cases (py desktop/control_overlay_art.py and
+    /// flash_overlay.py): AI-active blue and takeover-pending amber
+    /// share the feathered style, only the color differs; notice,
+    /// cursor aura, ripple, and capture flash keep their shapes.
+    /// </summary>
+    private static void OverlayArtChecks()
+    {
+        Check("overlay blue color",
+            ControlOverlay.Blue == Color.FromArgb(45, 145, 255));
+        Check("overlay amber color",
+            ControlOverlay.Amber == Color.FromArgb(255, 170, 55));
+        Check("overlay breath starts bright",
+            OverlayArt.BreathOpacity(0) == 255);
+        Check("overlay breath trough visible",
+            OverlayArt.BreathOpacity(1.5) == 140);
+        Check("overlay breath period",
+            OverlayArt.BreathOpacity(3.0) == 255);
+
+        using var blueEdge = OverlayArt.EdgeBitmap(
+            1280, OverlayArt.Border, "top", ControlOverlay.Blue);
+        Check("overlay edge peak at screen edge",
+            blueEdge.GetPixel(640, 0).A == 240);
+        Check("overlay edge fades inward",
+            blueEdge.GetPixel(640, 20).A < blueEdge.GetPixel(640, 0).A
+            && blueEdge.GetPixel(640, OverlayArt.Border - 1).A == 0);
+        Check("overlay edge corner joins glow",
+            blueEdge.GetPixel(0, 20).A == blueEdge.GetPixel(640, 0).A);
+        using var amberEdge = OverlayArt.EdgeBitmap(
+            1280, OverlayArt.Border, "top", ControlOverlay.Amber);
+        Check("overlay amber same style other color",
+            amberEdge.GetPixel(640, 0).A == blueEdge.GetPixel(640, 0).A
+            && amberEdge.GetPixel(640, 0).R == 255
+            && amberEdge.GetPixel(640, 0).G == 170);
+
+        using var notice = OverlayArt.NoticeBitmap(1920);
+        Check("overlay notice exists", notice != null);
+        if (notice != null)
+        {
+            Check("overlay notice panel peak alpha",
+                notice.GetPixel(notice.Width / 2, 8).A is > 150 and <= 204);
+            Check("overlay notice corner faded",
+                notice.GetPixel(0, 0).A < notice.GetPixel(notice.Width / 2, 8).A);
+            using var glow = OverlayArt.NoticeGlowBitmap(
+                notice.Width, notice.Height, ControlOverlay.Blue,
+                OverlayArt.NoticeGlowPad);
+            Check("overlay notice glow aura",
+                glow.GetPixel(glow.Width / 2, 4).A is > 0 and <= 211
+                && glow.GetPixel(0, 0).A < glow.GetPixel(glow.Width / 2, 4).A);
+        }
+        Check("overlay notice narrow monitor omitted",
+            OverlayArt.NoticeBitmap(200) == null);
+
+        using var cursor = OverlayArt.CursorBitmap(ControlOverlay.Blue);
+        Check("overlay cursor size",
+            cursor.Width == OverlayArt.CursorSize
+            && cursor.Height == OverlayArt.CursorSize);
+        Check("overlay cursor clear center",
+            cursor.GetPixel(44, 44).A < cursor.GetPixel(44, 24).A);
+        Check("overlay cursor ai pill",
+            cursor.GetPixel(54, 20).A > 200);
+
+        using var rippleFirst = OverlayArt.RippleFrame(0, ControlOverlay.Blue);
+        using var rippleLast = OverlayArt.RippleFrame(4, ControlOverlay.Blue);
+        Check("overlay ripple expands",
+            MaxAlphaRadius(rippleLast) > MaxAlphaRadius(rippleFirst));
+        Check("overlay ripple fades",
+            MaxAlpha(rippleLast) < MaxAlpha(rippleFirst));
+
+        var rect = new Rectangle(0, 0, 1280, 720);
+        using var flash = OverlayArt.FlashStripBitmap(
+            new Rectangle(0, 664, 1280, 56), rect, fullScreen: true);
+        Check("flash ring sharp band",
+            flash.GetPixel(640, 46).A == 255);
+        Check("flash glow fades inward",
+            flash.GetPixel(640, 20).A < flash.GetPixel(640, 46).A
+            && flash.GetPixel(640, 20).R == 0xFF
+            && flash.GetPixel(640, 20).G == 0x45);
+        using var regionFlash = OverlayArt.FlashStripBitmap(
+            new Rectangle(44, 44, 200, 112),
+            new Rectangle(100, 100, 200, 200), fullScreen: false);
+        Check("flash region ring outward",
+            regionFlash.GetPixel(100, 51).A == 255);
+    }
+
+    private static int MaxAlpha(Bitmap bitmap)
+    {
+        var max = 0;
+        for (var y = 0; y < bitmap.Height; y++)
+            for (var x = 0; x < bitmap.Width; x++)
+                max = Math.Max(max, bitmap.GetPixel(x, y).A);
+        return max;
+    }
+
+    private static double MaxAlphaRadius(Bitmap bitmap)
+    {
+        var best = 0.0;
+        for (var y = 0; y < bitmap.Height; y++)
+            for (var x = 0; x < bitmap.Width; x++)
+            {
+                if (bitmap.GetPixel(x, y).A <= 40) continue;
+                best = Math.Max(best, Math.Sqrt(
+                    Math.Pow(x - bitmap.Width / 2.0, 2)
+                    + Math.Pow(y - bitmap.Height / 2.0, 2)));
+            }
+        return best;
     }
 }

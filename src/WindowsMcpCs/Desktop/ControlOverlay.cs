@@ -1,13 +1,29 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace WindowsMcpCs.Desktop;
 
-/// <summary>Click-through, non-activating topmost form used by the overlays.</summary>
-internal class OverlayForm : Form
+/// <summary>
+/// Click-through, non-activating topmost layered window showing a
+/// per-pixel-alpha bitmap (port of the py _Layer in
+/// desktop/control_overlay.py and the flash strips in
+/// desktop/flash_overlay.py, both UpdateLayeredWindow + premultiplied
+/// BGRA). Constant opacity is the breathing/fade control; the bitmap
+/// itself carries the feathered artwork.
+/// </summary>
+internal sealed class OverlayForm : Form
 {
     private readonly bool _excludeFromCapture;
+    private Bitmap? _bitmap;
+    private Point _location;
+    private int _opacity = 255;
+
+    [System.ComponentModel.DesignerSerializationVisibility(
+        System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool Breathes { get; set; } = true;
 
     public OverlayForm(bool excludeFromCapture = true)
     {
@@ -37,50 +53,474 @@ internal class OverlayForm : Form
         base.OnHandleCreated(e);
         if (_excludeFromCapture)
             ControlWin32.SetWindowDisplayAffinity(Handle, ControlWin32.WdaExcludeFromCapture);
+        Push();
+    }
+
+    public void SetBitmap(Bitmap bitmap, Point location)
+    {
+        _bitmap?.Dispose();
+        _bitmap = OverlayArt.Premultiplied(bitmap);
+        _location = location;
+        Bounds = new Rectangle(location, bitmap.Size);
+        Push();
+    }
+
+    public void MoveTo(Point location)
+    {
+        if (_location == location) return;
+        _location = location;
+        Push();
+    }
+
+    public void SetOpacity(int opacity)
+    {
+        if (_opacity == opacity) return;
+        _opacity = opacity;
+        Push();
     }
 
     public void ShowTopmost()
     {
         if (!Visible) Show();
-        TopMost = true;
-        BringToFront();
+        SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0,
+            0x0001 | 0x0002 | 0x0010 | 0x0040); // NOSIZE|NOMOVE|NOACTIVATE|SHOWWINDOW
     }
 
-    public void SetRegion(Region? region)
+    private void Push()
     {
-        var old = Region;
-        Region = region;
-        old?.Dispose();
-    }
-
-    public static Region FrameRegion(int width, int height, int thickness, int inset = 0)
-    {
-        var path = new GraphicsPath();
-        path.AddRectangle(new Rectangle(inset, inset, width - 2 * inset, height - 2 * inset));
-        var inner = thickness;
-        if (width - 2 * (inset + inner) > 0 && height - 2 * (inset + inner) > 0)
-            path.AddRectangle(new Rectangle(
-                inset + inner, inset + inner,
-                width - 2 * (inset + inner), height - 2 * (inset + inner)));
-        return new Region(path);
-    }
-
-    public static Region RingRegion(int size, int thickness, bool centerDisc)
-    {
-        var path = new GraphicsPath();
-        path.AddEllipse(0, 0, size, size);
-        path.AddEllipse(thickness, thickness, size - 2 * thickness, size - 2 * thickness);
-        var region = new Region(path);
-        if (centerDisc)
+        if (_bitmap == null || !IsHandleCreated) return;
+        var screenDc = GetDC(IntPtr.Zero);
+        var memDc = CreateCompatibleDC(screenDc);
+        var hBitmap = _bitmap.GetHbitmap(Color.FromArgb(0));
+        var old = SelectObject(memDc, hBitmap);
+        try
         {
-            var disc = new GraphicsPath();
-            var d = size / 2;
-            disc.AddEllipse((size - d) / 2, (size - d) / 2, d, d);
-            region.Union(disc);
-            disc.Dispose();
+            var size = new NativeSize(_bitmap.Width, _bitmap.Height);
+            var src = new NativePoint(0, 0);
+            var dst = new NativePoint(_location.X, _location.Y);
+            var blend = new BlendFunction
+            {
+                BlendOp = 0, // AC_SRC_OVER
+                BlendFlags = 0,
+                SourceConstantAlpha = (byte)Math.Clamp(_opacity, 0, 255),
+                AlphaFormat = 1, // AC_SRC_ALPHA
+            };
+            UpdateLayeredWindow(Handle, screenDc, ref dst, ref size,
+                memDc, ref src, 0, ref blend, 2); // ULW_ALPHA
         }
-        path.Dispose();
-        return region;
+        finally
+        {
+            SelectObject(memDc, old);
+            DeleteObject(hBitmap);
+            DeleteDC(memDc);
+            ReleaseDC(IntPtr.Zero, screenDc);
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _bitmap?.Dispose();
+        base.Dispose(disposing);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint
+    {
+        public int X, Y;
+        public NativePoint(int x, int y) { X = x; Y = y; }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeSize
+    {
+        public int Cx, Cy;
+        public NativeSize(int cx, int cy) { Cx = cx; Cy = cy; }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BlendFunction
+    {
+        public byte BlendOp, BlendFlags, SourceConstantAlpha, AlphaFormat;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetDC(IntPtr hwnd);
+    [DllImport("user32.dll")]
+    private static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateCompatibleDC(IntPtr dc);
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteDC(IntPtr dc);
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(IntPtr obj);
+    [DllImport("user32.dll")]
+    private static extern bool UpdateLayeredWindow(
+        IntPtr hwnd, IntPtr dstDc, ref NativePoint dst, ref NativeSize size,
+        IntPtr srcDc, ref NativePoint src, int colorKey,
+        ref BlendFunction blend, int flags);
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(
+        IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, int flags);
+}
+
+/// <summary>
+/// Bitmap artwork of the AI-control indicator and capture flash,
+/// ported from py desktop/control_overlay_art.py and the glow render
+/// in desktop/flash_overlay.py: feathered edge glow (no outline),
+/// breathing opacity, rounded notice panel with an 8 px edge fade and
+/// a blurred aura, a soft cursor aura with an "AI" pill, an expanding
+/// click ripple, and a blurred orange-red flash halo.
+/// </summary>
+internal static class OverlayArt
+{
+    public const int Border = 56;
+    public const int CursorSize = 88;
+    public const int RippleSize = 96;
+    public const int RippleFrames = 9;
+    public const int NoticeGlowPad = 32;
+    private const double BreathPeriodSeconds = 3.0;
+    private const int BreathMinAlpha = 140;
+
+    public static int BreathOpacity(double elapsed)
+    {
+        var strength = (1 + Math.Cos(2 * Math.PI * elapsed / BreathPeriodSeconds)) / 2;
+        return (int)Math.Round(BreathMinAlpha + (255 - BreathMinAlpha) * strength);
+    }
+
+    private static int GlowAlpha(int depth, int extent = Border)
+    {
+        if (depth >= extent - 1) return 0;
+        return (int)Math.Round(240 * Math.Pow(1 - (double)depth / (extent - 1), 1.4));
+    }
+
+    /// <summary>Feathered edge strip; corners join at one glow strength.</summary>
+    public static Bitmap EdgeBitmap(int width, int height, string side, Color color)
+    {
+        var extent = Math.Min(Border, side is "top" or "bottom" ? height : width);
+        var cornerWidth = Math.Min(extent, width / 2);
+        return Render(width, height, (x, y) =>
+        {
+            int depth;
+            if (side is "top" or "bottom")
+            {
+                depth = side == "top" ? y : height - 1 - y;
+                var sideDepth = Math.Min(x, width - 1 - x);
+                if (sideDepth < cornerWidth) depth = Math.Min(depth, sideDepth);
+            }
+            else
+            {
+                depth = side == "left" ? x : width - 1 - x;
+            }
+            return Color.FromArgb(GlowAlpha(depth, extent), color);
+        });
+    }
+
+    /// <summary>Broad cursor aura with no drawn ellipse or sharp contour.</summary>
+    public static Bitmap CursorBitmap(Color color)
+    {
+        var half = (CursorSize - 1) / 2.0;
+        var bitmap = Render(CursorSize, CursorSize, (x, y) =>
+        {
+            var radius = Math.Sqrt((x - half) * (x - half) + (y - half) * (y - half));
+            var clearCenter = 1 - Math.Exp(-0.5 * Math.Pow(Math.Max(0, radius - 1) / 5, 2));
+            var outerGlow = Math.Exp(-0.5 * Math.Pow(radius / 20, 2));
+            var edgeFade = Math.Min(1, Math.Max(0, (half - radius) / 8));
+            var alpha = (int)Math.Round(230 * clearCenter * outerGlow * edgeFade);
+            return Color.FromArgb(alpha, color);
+        });
+        // Tag the glow above and right of the hotspot, clear of the arrow body.
+        using var graphics = Graphics.FromImage(bitmap);
+        graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+        using var font = new Font("Segoe UI Semibold", 13, FontStyle.Regular, GraphicsUnit.Pixel);
+        var textSize = graphics.MeasureString("AI", font);
+        var width = (int)Math.Ceiling(textSize.Width) + 12;
+        var height = (int)Math.Ceiling(textSize.Height) + 8;
+        var left = CursorSize / 2 + 8;
+        var bottom = CursorSize / 2 - 8;
+        using var pill = RoundedRect(
+            new Rectangle(left, bottom - height, width, height), height / 2);
+        using var fill = new SolidBrush(Color.FromArgb(255, color));
+        graphics.FillPath(fill, pill);
+        graphics.DrawString("AI", font, Brushes.White,
+            left + 6, bottom - height + 4);
+        return bitmap;
+    }
+
+    /// <summary>Expanding, fading ring that marks where AI clicked.</summary>
+    public static Bitmap RippleFrame(int index, Color color)
+    {
+        var progress = (index + 1) / (double)RippleFrames;
+        var radius = 6 + progress * (RippleSize / 2.0 - 9);
+        var alpha = (int)Math.Round(240 * Math.Pow(1 - progress, 0.7));
+        var bitmap = new Bitmap(RippleSize, RippleSize, PixelFormat.Format32bppArgb);
+        using var graphics = Graphics.FromImage(bitmap);
+        graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        using var pen = new Pen(Color.FromArgb(alpha, color), 3);
+        graphics.DrawEllipse(pen,
+            (float)(RippleSize / 2.0 - radius), (float)(RippleSize / 2.0 - radius),
+            (float)(2 * radius), (float)(2 * radius));
+        return bitmap;
+    }
+
+    /// <summary>
+    /// Takeover notice panel, or null when the monitor is too narrow.
+    /// English wording as before; the py original localizes it.
+    /// </summary>
+    public static Bitmap? NoticeBitmap(int screenWidth)
+    {
+        const string titleText = "AI is controlling this computer";
+        const string shortcut = "Ctrl + Alt + Shift + Backspace";
+        const string hintText = "Press " + shortcut + " to take over";
+        var availableWidth = screenWidth - 32;
+        if (availableWidth < 200) return null;
+        var horizontalPadding = screenWidth >= 640 ? 32 : 20;
+
+        using var measureBitmap = new Bitmap(1, 1);
+        using var measure = Graphics.FromImage(measureBitmap);
+        Font? titleFont = null, hintFont = null;
+        SizeF titleSize = default, hintSize = default;
+        float prefixWidth = 0, shortcutWidth = 0, suffixWidth = 0;
+        var width = 0;
+        for (var hintSizePx = 24; hintSizePx >= 8; hintSizePx--)
+        {
+            titleFont?.Dispose();
+            hintFont?.Dispose();
+            titleFont = new Font("Segoe UI Semibold", hintSizePx + 8,
+                FontStyle.Regular, GraphicsUnit.Pixel);
+            hintFont = new Font("Segoe UI", hintSizePx,
+                FontStyle.Regular, GraphicsUnit.Pixel);
+            titleSize = measure.MeasureString(titleText, titleFont);
+            hintSize = measure.MeasureString(hintText, hintFont);
+            prefixWidth = measure.MeasureString("Press ", hintFont).Width;
+            shortcutWidth = measure.MeasureString(shortcut, hintFont).Width;
+            suffixWidth = measure.MeasureString(" to take over", hintFont).Width;
+            var hintWidth = prefixWidth + shortcutWidth + suffixWidth + 16;
+            width = (int)Math.Ceiling(Math.Max(titleSize.Width, hintWidth))
+                + 2 * horizontalPadding;
+            if (width <= availableWidth) break;
+            if (hintSizePx == 8)
+            {
+                titleFont.Dispose();
+                hintFont.Dispose();
+                return null;
+            }
+        }
+        using var title = titleFont!;
+        using var hint = hintFont!;
+        var titleHeight = (int)Math.Ceiling(titleSize.Height);
+        var hintHeight = (int)Math.Ceiling(hintSize.Height);
+        var height = titleHeight + hintHeight + 62;
+
+        var bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+        // Panel color with the rounded shape faded through its outer
+        // eight pixels, peaking at 80% opacity.
+        FillPixels(bitmap, (x, y) =>
+        {
+            var mask = PanelMask(x, y, width, height, radius: 22);
+            return Color.FromArgb((int)Math.Round(mask * 0.8), 8, 42, 88);
+        });
+        using var graphics = Graphics.FromImage(bitmap);
+        graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+        using var titleBrush = new SolidBrush(Color.FromArgb(248, 251, 255));
+        using var hintBrush = new SolidBrush(Color.FromArgb(225, 240, 255));
+        graphics.DrawString(titleText, title, titleBrush,
+            (width - titleSize.Width) / 2, 18);
+        var hintWidthTotal = prefixWidth + shortcutWidth + suffixWidth + 16;
+        var hintX = (width - hintWidthTotal) / 2;
+        var hintY = 44 + titleHeight;
+        var badgeLeft = hintX + prefixWidth;
+        using var badge = RoundedRect(new Rectangle(
+            (int)badgeLeft, 40 + titleHeight,
+            (int)Math.Ceiling(shortcutWidth) + 15, 7 + hintHeight), 6);
+        graphics.FillPath(Brushes.Black, badge);
+        graphics.DrawString("Press ", hint, hintBrush, hintX, hintY);
+        graphics.DrawString(shortcut, hint, Brushes.White, badgeLeft + 8, hintY);
+        graphics.DrawString(" to take over", hint, hintBrush,
+            badgeLeft + shortcutWidth + 16, hintY);
+        return bitmap;
+    }
+
+    /// <summary>Blurred aura around the notice panel.</summary>
+    public static Bitmap NoticeGlowBitmap(int width, int height, Color color, int pad)
+    {
+        // The inset contour meets the panel where its eight-pixel fade
+        // begins; alpha falls off like the py gaussian blur (radius
+        // min(15, pad/2)) outside it and is cut inside, feathered.
+        var blur = Math.Min(15, pad / 2.0);
+        return Render(width + 2 * pad, height + 2 * pad, (x, y) =>
+        {
+            var d = RoundedRectDistance(
+                x - pad, y - pad, width, height, inset: 8, radius: 14);
+            double alpha;
+            if (d >= 0)
+            {
+                alpha = 211 * Math.Exp(-0.5 * Math.Pow(d / blur, 2));
+            }
+            else
+            {
+                // Feather the inner cutoff so the halo cannot end as a
+                // bright line (py blurs the subtracted shape by 3).
+                alpha = 211 * Math.Exp(-0.5 * Math.Pow(d / 3.0, 2)) * 0.5;
+            }
+            return Color.FromArgb((int)Math.Round(Math.Min(211, alpha)), color);
+        });
+    }
+
+    /// <summary>
+    /// One edge strip of the capture-flash halo: a sharp 8 px ring
+    /// (inset 6 inward for full screen, outward around a region) plus
+    /// its gaussian-blurred spread (radius 14), as in py
+    /// flash_overlay._render_glow_rgba.
+    /// </summary>
+    public static Bitmap FlashStripBitmap(
+        Rectangle strip, Rectangle rect, bool fullScreen)
+    {
+        var color = Color.FromArgb(0xFF, 0x45, 0x00);
+        return Render(strip.Width, strip.Height, (x, y) =>
+        {
+            var px = strip.X + x;
+            var py = strip.Y + y;
+            // Signed distance to the rect edge: negative inside.
+            var dx = Math.Max(rect.Left - px, px - (rect.Right - 1));
+            var dy = Math.Max(rect.Top - py, py - (rect.Bottom - 1));
+            double d;
+            if (dx <= 0 && dy <= 0)
+                d = Math.Max(dx, dy); // inside: distance to nearest edge
+            else
+                d = Math.Sqrt(Math.Max(dx, 0) * Math.Max(dx, 0)
+                    + Math.Max(dy, 0) * Math.Max(dy, 0));
+            // Ring band in signed-distance terms.
+            double bandNear, bandFar;
+            if (fullScreen) { bandNear = -14; bandFar = -6; }
+            else { bandNear = 1; bandFar = 8; }
+            double alpha;
+            if (d >= bandNear && d <= bandFar)
+            {
+                alpha = 255;
+            }
+            else
+            {
+                var outside = d < bandNear ? bandNear - d : d - bandFar;
+                alpha = 255 * Math.Exp(-0.5 * Math.Pow(outside / 14.0, 2));
+            }
+            return Color.FromArgb((int)Math.Round(alpha), color);
+        });
+    }
+
+    /// <summary>Alpha mask of the rounded panel with its 8 px edge fade.</summary>
+    private static int PanelMask(int x, int y, int width, int height, int radius)
+    {
+        var d = RoundedRectDistance(x, y, width, height, inset: 0, radius);
+        // Smoothstep across the outer eight pixels, as py _notice_panel_mask.
+        var edge = Math.Min(Math.Min(x, width - 1 - x), Math.Min(y, height - 1 - y));
+        var step = Math.Min(8, Math.Max(0, edge)) / 8.0;
+        var fade = step * step * (3 - 2 * step);
+        // Rounded-corner coverage, softened like the py downsample+blur.
+        var corner = Math.Clamp(0.5 - d / 6.0, 0, 1);
+        return (int)Math.Round(255 * fade * corner);
+    }
+
+    /// <summary>
+    /// Signed distance to a rounded rectangle inset inside
+    /// (0,0,width,height): negative inside, positive outside.
+    /// </summary>
+    private static double RoundedRectDistance(
+        int x, int y, int width, int height, int inset, int radius)
+    {
+        var cx = Math.Clamp(x, inset + radius, width - 1 - inset - radius);
+        var cy = Math.Clamp(y, inset + radius, height - 1 - inset - radius);
+        var outside = Math.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy)) - radius;
+        if (outside > 0) return outside;
+        var edge = Math.Min(
+            Math.Min(x - inset, width - 1 - inset - x),
+            Math.Min(y - inset, height - 1 - inset - y));
+        return -Math.Min(edge, radius - Math.Sqrt(
+            (x - cx) * (x - cx) + (y - cy) * (y - cy)) + edge);
+    }
+
+    private static GraphicsPath RoundedRect(Rectangle rect, int radius)
+    {
+        var path = new GraphicsPath();
+        var d = radius * 2;
+        path.AddArc(rect.X, rect.Y, d, d, 180, 90);
+        path.AddArc(rect.Right - d, rect.Y, d, d, 270, 90);
+        path.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0, 90);
+        path.AddArc(rect.X, rect.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+
+    private static Bitmap Render(int width, int height, Func<int, int, Color> pixel)
+    {
+        var bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+        FillPixels(bitmap, pixel);
+        return bitmap;
+    }
+
+    private static void FillPixels(Bitmap bitmap, Func<int, int, Color> pixel)
+    {
+        var data = bitmap.LockBits(
+            new Rectangle(0, 0, bitmap.Width, bitmap.Height),
+            ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+        try
+        {
+            var bytes = new byte[Math.Abs(data.Stride) * bitmap.Height];
+            for (var y = 0; y < bitmap.Height; y++)
+            {
+                var offset = y * data.Stride;
+                for (var x = 0; x < bitmap.Width; x++)
+                {
+                    var c = pixel(x, y);
+                    bytes[offset] = c.B;
+                    bytes[offset + 1] = c.G;
+                    bytes[offset + 2] = c.R;
+                    bytes[offset + 3] = c.A;
+                    offset += 4;
+                }
+            }
+            Marshal.Copy(bytes, 0, data.Scan0, bytes.Length);
+        }
+        finally
+        {
+            bitmap.UnlockBits(data);
+        }
+    }
+
+    /// <summary>Premultiply alpha for UpdateLayeredWindow (AC_SRC_ALPHA).</summary>
+    public static Bitmap Premultiplied(Bitmap source)
+    {
+        var result = new Bitmap(source.Width, source.Height,
+            PixelFormat.Format32bppArgb);
+        var src = source.LockBits(
+            new Rectangle(0, 0, source.Width, source.Height),
+            ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        var dst = result.LockBits(
+            new Rectangle(0, 0, result.Width, result.Height),
+            ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+        try
+        {
+            var bytes = new byte[Math.Abs(src.Stride) * source.Height];
+            Marshal.Copy(src.Scan0, bytes, 0, bytes.Length);
+            for (var i = 0; i + 3 < bytes.Length; i += 4)
+            {
+                var a = bytes[i + 3];
+                bytes[i] = (byte)(bytes[i] * a / 255);
+                bytes[i + 1] = (byte)(bytes[i + 1] * a / 255);
+                bytes[i + 2] = (byte)(bytes[i + 2] * a / 255);
+            }
+            Marshal.Copy(bytes, 0, dst.Scan0, bytes.Length);
+        }
+        finally
+        {
+            source.UnlockBits(src);
+            result.UnlockBits(dst);
+        }
+        source.Dispose();
+        return result;
     }
 }
 
@@ -88,8 +528,10 @@ internal class OverlayForm : Form
 /// AI-control indicator: blue border + banner + cursor ring on every
 /// monitor while AI owns the desktop, amber border for consent and amber
 /// border+banner while a takeover is pending, click ripple, hidden and
-/// acknowledged before capture. Simplified rendering of
-/// py desktop/control_overlay.py; the state/ack/health semantics match:
+/// acknowledged before capture. Rendering port of
+/// py desktop/control_overlay.py and desktop/control_overlay_art.py
+/// (feathered edge glow, breathing opacity, rounded notice panel with
+/// aura, soft cursor aura, click ripple); state/ack/health semantics:
 /// callers wait for an acknowledgement (3 s), a missed ack makes health
 /// false until a later state applies, stale generations never re-show.
 /// All windows carry WDA_EXCLUDEFROMCAPTURE.
@@ -124,12 +566,15 @@ internal sealed class ControlOverlay
     private double _rippleStart;
 
     // Overlay-thread-only window state.
-    private readonly List<OverlayForm> _borders = new();
-    private readonly List<OverlayForm> _banners = new();
+    private readonly List<OverlayForm> _layers = new();
     private OverlayForm? _ring;
     private OverlayForm? _rippleForm;
+    private int _rippleFrame = -1;
     private string _screenSignature = "";
     private double _lastScreenCheck;
+    private (bool Amber, bool Active)? _builtMode;
+    private bool _wasShown;
+    private double _breathStarted;
 
     private static double Now() => ControlClock.NowSeconds;
 
@@ -367,6 +812,13 @@ internal sealed class ControlOverlay
             }
 
             var now = Now();
+            // A consent prompt shows amber edges alone; its dialog explains
+            // them. Pending takeover keeps the banner but turns amber and
+            // stops cursor following.
+            var shown = (active || consent) && suspended == 0;
+            var amber = pending || !active;
+            var mode = (amber, active);
+
             if (now - _lastScreenCheck >= 0.5)
             {
                 _lastScreenCheck = now;
@@ -375,60 +827,71 @@ internal sealed class ControlOverlay
                 if (signature != _screenSignature)
                 {
                     _screenSignature = signature;
-                    RebuildLayers();
+                    _builtMode = null;
                 }
             }
-            if (_borders.Count == 0) RebuildLayers();
 
-            // A consent prompt shows amber edges alone; its dialog explains
-            // them. Pending takeover keeps the banner but turns amber and
-            // stops cursor following.
-            var shown = (active || consent) && suspended == 0;
-            var amber = pending || !active;
-            var color = amber ? Amber : Blue;
-
-            foreach (var border in _borders)
+            if (shown)
             {
-                border.BackColor = color;
-                border.Opacity = 0.85;
-                if (shown) border.ShowTopmost(); else border.Hide();
-            }
-            foreach (var banner in _banners)
-            {
-                if (shown && active) banner.ShowTopmost(); else banner.Hide();
-            }
-            if (_ring != null)
-            {
-                if (shown && active && !amber)
+                if (!_wasShown) _breathStarted = now;
+                if (_builtMode != mode)
                 {
-                    _ring.BackColor = Blue;
-                    if (ControlWin32.GetCursorPos(out var pt))
-                        _ring.Location = new Point(pt.X - 44, pt.Y - 44);
-                    _ring.ShowTopmost();
+                    RebuildLayers(amber, active);
+                    _builtMode = mode;
                 }
-                else
+                var opacity = OverlayArt.BreathOpacity(now - _breathStarted);
+                foreach (var layer in _layers)
                 {
-                    _ring.Hide();
+                    if (layer.Breathes) layer.SetOpacity(opacity);
+                    layer.ShowTopmost();
+                }
+                if (_ring != null)
+                {
+                    if (!amber)
+                    {
+                        _ring.SetOpacity(opacity);
+                        if (ControlWin32.GetCursorPos(out var pt))
+                            _ring.MoveTo(new Point(
+                                pt.X - OverlayArt.CursorSize / 2,
+                                pt.Y - OverlayArt.CursorSize / 2));
+                        _ring.ShowTopmost();
+                    }
+                    else
+                    {
+                        _ring.Hide();
+                    }
                 }
             }
+            else
+            {
+                foreach (var layer in _layers) layer.Hide();
+                _ring?.Hide();
+            }
+            _wasShown = shown;
 
             if (_rippleForm != null)
             {
                 var elapsed = now - rippleStart;
-                if (ripple is { } point && shown && !amber && elapsed < RippleSeconds)
+                var frame = ripple == null
+                    ? -1
+                    : (int)(elapsed / RippleSeconds * OverlayArt.RippleFrames);
+                if (ripple is { } point && shown && !amber
+                    && frame is >= 0 and < OverlayArt.RippleFrames)
                 {
-                    var t = elapsed / RippleSeconds;
-                    var size = (int)(24 + 72 * t);
-                    _rippleForm.Size = new Size(size, size);
-                    _rippleForm.Location = new Point(point.X - size / 2, point.Y - size / 2);
-                    _rippleForm.BackColor = Blue;
-                    _rippleForm.Opacity = 0.75 * (1 - t);
-                    _rippleForm.SetRegion(OverlayForm.RingRegion(size, 4, centerDisc: false));
+                    if (_rippleFrame != frame)
+                    {
+                        _rippleFrame = frame;
+                        _rippleForm.SetBitmap(
+                            OverlayArt.RippleFrame(frame, Blue),
+                            new Point(point.X - OverlayArt.RippleSize / 2,
+                                point.Y - OverlayArt.RippleSize / 2));
+                    }
                     _rippleForm.ShowTopmost();
                 }
                 else
                 {
                     _rippleForm.Hide();
+                    _rippleFrame = -1;
                     if (ripple != null && elapsed >= RippleSeconds)
                         lock (_gate) _ripple = null;
                 }
@@ -452,83 +915,78 @@ internal sealed class ControlOverlay
         }
     }
 
-    private void RebuildLayers()
+    private void RebuildLayers(bool amber, bool active)
     {
         DestroyLayers();
+        var color = amber ? Amber : Blue;
         foreach (var screen in Screen.AllScreens)
         {
             var bounds = screen.Bounds;
-            var border = new OverlayForm
+            var border = Math.Min(OverlayArt.Border,
+                Math.Min(bounds.Width / 2, bounds.Height / 2));
+            if (border <= 0) continue;
+            var strips = new[]
             {
-                Bounds = bounds,
-                BackColor = Blue,
+                (bounds.X, bounds.Y, bounds.Width, border, "top"),
+                (bounds.X, bounds.Bottom - border, bounds.Width, border, "bottom"),
+                // The horizontal bitmaps include corner glow, leaving
+                // these vertical strips separate so corners are not
+                // blended twice.
+                (bounds.X, bounds.Y + border, border,
+                    bounds.Height - 2 * border, "left"),
+                (bounds.Right - border, bounds.Y + border, border,
+                    bounds.Height - 2 * border, "right"),
             };
-            border.SetRegion(OverlayForm.FrameRegion(bounds.Width, bounds.Height, 5));
-            _borders.Add(border);
+            foreach (var (x, y, w, h, side) in strips)
+            {
+                if (w <= 0 || h <= 0) continue;
+                var layer = new OverlayForm();
+                layer.SetBitmap(OverlayArt.EdgeBitmap(w, h, side, color),
+                    new Point(x, y));
+                _layers.Add(layer);
+            }
 
-            var bannerWidth = Math.Min(680, Math.Max(280, bounds.Width - 80));
-            var banner = new OverlayForm
+            var notice = active ? OverlayArt.NoticeBitmap(bounds.Width) : null;
+            if (notice != null)
             {
-                Bounds = new Rectangle(
-                    bounds.X + (bounds.Width - bannerWidth) / 2,
-                    bounds.Y + 18, bannerWidth, 64),
-                BackColor = Color.FromArgb(24, 32, 48),
-                Opacity = 0.92,
-            };
-            var title = new Label
-            {
-                Text = "AI is controlling this computer",
-                ForeColor = Color.White,
-                Font = new Font("Segoe UI", 13, FontStyle.Bold),
-                AutoSize = false,
-                TextAlign = ContentAlignment.MiddleCenter,
-                Dock = DockStyle.Top,
-                Height = 34,
-            };
-            var hint = new Label
-            {
-                Text = "Press Ctrl + Alt + Shift + Backspace to take over",
-                ForeColor = Color.FromArgb(190, 210, 235),
-                Font = new Font("Segoe UI", 10),
-                AutoSize = false,
-                TextAlign = ContentAlignment.MiddleCenter,
-                Dock = DockStyle.Fill,
-            };
-            banner.Controls.Add(hint);
-            banner.Controls.Add(title);
-            _banners.Add(banner);
+                // Narrow monitors retain the aura without letting its
+                // window spill onto a neighbor.
+                var glowPad = Math.Min(OverlayArt.NoticeGlowPad,
+                    (bounds.Width - notice.Width) / 2);
+                if (bounds.Height > border + notice.Height + 2 * glowPad)
+                {
+                    var noticeX = bounds.X + (bounds.Width - notice.Width) / 2;
+                    var noticeY = bounds.Y + border + glowPad;
+                    var glow = new OverlayForm();
+                    glow.SetBitmap(
+                        OverlayArt.NoticeGlowBitmap(
+                            notice.Width, notice.Height, color, glowPad),
+                        new Point(noticeX - glowPad, noticeY - glowPad));
+                    _layers.Add(glow);
+                    var panel = new OverlayForm { Breathes = false };
+                    panel.SetBitmap(notice, new Point(noticeX, noticeY));
+                    _layers.Add(panel);
+                }
+                else
+                {
+                    notice.Dispose();
+                }
+            }
         }
-        _ring = new OverlayForm
-        {
-            Size = new Size(88, 88),
-            BackColor = Blue,
-            Opacity = 0.9,
-        };
-        _ring.SetRegion(OverlayForm.RingRegion(88, 5, centerDisc: true));
-        var ai = new Label
-        {
-            Text = "AI",
-            ForeColor = Color.White,
-            Font = new Font("Segoe UI", 12, FontStyle.Bold),
-            AutoSize = false,
-            TextAlign = ContentAlignment.MiddleCenter,
-            Dock = DockStyle.Fill,
-            BackColor = Color.Transparent,
-        };
-        _ring.Controls.Add(ai);
-        _rippleForm = new OverlayForm
-        {
-            Size = new Size(96, 96),
-            BackColor = Blue,
-            Opacity = 0,
-        };
+        _ring = new OverlayForm();
+        var cursor = ControlWin32.GetCursorPos(out var pt)
+            ? new Point(pt.X, pt.Y) : new Point(0, 0);
+        _ring.SetBitmap(OverlayArt.CursorBitmap(color), new Point(
+            cursor.X - OverlayArt.CursorSize / 2,
+            cursor.Y - OverlayArt.CursorSize / 2));
+        _rippleForm = new OverlayForm();
+        _rippleFrame = -1;
     }
 
     private void DestroyLayers()
     {
-        foreach (var form in _borders.Concat(_banners)) form.Dispose();
-        _borders.Clear();
-        _banners.Clear();
+        foreach (var layer in _layers) layer.Dispose();
+        _layers.Clear();
         _ring?.Dispose();
         _ring = null;
         _rippleForm?.Dispose();
@@ -548,7 +1006,8 @@ internal static class ControlClock
 
 /// <summary>
 /// Brief orange-red glow around the captured area for ~3.5 s after a
-/// screenshot (port of py desktop/flash_overlay.py, simplified rendering).
+/// screenshot (port of py desktop/flash_overlay.py: sharp ring plus gaussian
+/// glow, faded by constant alpha).
 /// Disabled by WINDOWS_MCP_DISABLE_FLASH=1/true/yes/on. A new flash
 /// cancels the previous one; capture cancels and waits for all flash
 /// windows to close so a flash never appears in a captured image.
@@ -661,25 +1120,42 @@ internal static class CaptureFlash
         {
             foreach (var rect in rects)
             {
-                var form = new OverlayForm(excludeFromCapture: false)
+                // Glow strips reach 56 px from the rect edge (py
+                // _STRIP_THICKNESS); top/bottom strips span the full
+                // width so corners are drawn once.
+                var outer = fullScreen
+                    ? rect
+                    : Rectangle.Inflate(rect, 56, 56);
+                var strip = Math.Min(56, outer.Height / 2);
+                var strips = new[]
                 {
-                    Bounds = rect,
-                    BackColor = Color.FromArgb(0xFF, 0x45, 0x00),
-                    Opacity = 0,
+                    new Rectangle(outer.X, outer.Y, outer.Width, strip),
+                    new Rectangle(outer.X, outer.Bottom - strip, outer.Width, strip),
+                    new Rectangle(outer.X, outer.Y + strip, strip,
+                        outer.Height - 2 * strip),
+                    new Rectangle(outer.Right - strip, outer.Y + strip, strip,
+                        outer.Height - 2 * strip),
                 };
-                // Full-screen glow sits just inside the monitor edge.
-                form.SetRegion(OverlayForm.FrameRegion(
-                    rect.Width, rect.Height, 14, inset: fullScreen ? 6 : 0));
-                forms.Add(form);
-                form.ShowTopmost();
+                foreach (var s in strips)
+                {
+                    if (s.Width <= 0 || s.Height <= 0) continue;
+                    var form = new OverlayForm(excludeFromCapture: false);
+                    form.SetBitmap(
+                        OverlayArt.FlashStripBitmap(s, rect, fullScreen),
+                        s.Location);
+                    form.SetOpacity(0);
+                    forms.Add(form);
+                    form.ShowTopmost();
+                }
             }
             var started = ControlClock.NowSeconds;
             while (!run.Stop.IsSet)
             {
                 var elapsedMs = (ControlClock.NowSeconds - started) * 1000;
                 if (elapsedMs >= 3500) break;
-                var opacity = 0.85 * Intensity(elapsedMs / 3500.0, fullScreen);
-                foreach (var form in forms) form.Opacity = opacity;
+                var opacity = (int)Math.Round(
+                    255 * Intensity(elapsedMs / 3500.0, fullScreen));
+                foreach (var form in forms) form.SetOpacity(opacity);
                 Application.DoEvents();
                 run.Stop.Wait(TimeSpan.FromMilliseconds(30));
             }

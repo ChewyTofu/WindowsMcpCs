@@ -264,6 +264,8 @@ The authorization config is re-read on every call and fails closed when the file
 The source for the config model, including leaf rules, inheritance, presets, and final-value resolution, is the [config GUI document](GenDocs/windows-mcp-config-gui.md).
 
 Desktop-control ownership goes through a consent countdown (10 s by default) with an overlay indication, is held across a `Batch`, and is taken back by the user with Ctrl+Alt+Shift+Backspace.
+The overlay is a glow that fades inward from the screen edges and breathes in brightness; state is distinguished by color.
+Blue means AI is controlling, amber means consent or takeover is pending, and the capture flash is a separate orange-red glow.
 
 ## Creating the config file with the GUI
 
@@ -281,7 +283,6 @@ Pick a mode on the left and check each tool's permission and final value in the 
 
 ## Known limitations
 
-- Overlay/capture-flash rendering is simple.
 - The Firefox IA2 DOM fallback is not reproduced; Chromium DOM and the
   UIA tree are provided.
 - Fuzzy matching (App launch/switch, Process list) is an approximation and may differ at the boundaries.
