@@ -311,7 +311,8 @@ So the following was changed:
   A minimized window is never silently restored without an explicit request, and authorization follows the existing `Screenshot` rule.
 - **Desktop-control auto-release**: ownership ends as soon as the outer call ends.
   Inside a `Batch` it is held across the steps and released when the `Batch` call ends.
-  The only user takeover is `Ctrl+Alt+Shift+Backspace`; mouse movement does not release it.
+  The only user takeover is `Ctrl+Alt+Shift+Backspace`.
+  Mouse movement, buttons, and wheel input do not release it, mark the user state, or block the next acquisition.
 - **Console logs**: tool calls, Batch steps, Terminal sessions, and file transfers are logged to the server console.
   Secret values are redacted.
 

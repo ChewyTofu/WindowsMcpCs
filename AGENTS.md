@@ -89,6 +89,8 @@
 - The real config is not made read-only for the restricted `muse` account.
   The config GUI runs as `muse` and must save the config, so read-only would block GUI saves.
 - The hash registry location is set in `[hash_id] registry_root` in the config.
+- Desktop control is released only immediately when the outer call ends, or by `Ctrl+Alt+Shift+Backspace`.
+  Do not record mouse movement, button, or wheel input as user activity that releases control or blocks the next acquisition.
 
 ## Upstream commit procedure
 

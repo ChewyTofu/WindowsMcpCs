@@ -132,6 +132,32 @@ public static class ControlTests
                 h.Control.StatusJson()["generation"]!.GetValue<long>() > genBefore);
         }
 
+        // Mouse move/button/wheel never make user or block acquisition:
+        // not before a lease, not while AI owns the desktop, and not
+        // between calls (immediate release, immediate reacquire).
+        {
+            var h = new Harness(idle: 5, consent: 0);
+            h.Control.SimulatePhysicalMouse(0, down: false); // move/wheel
+            h.Control.SimulatePhysicalMouse(1, down: true); // button held
+            h.Control.DrainEventsForTests();
+            Check("mouse input stays ready", h.State == "ready");
+            using (var lease = await h.Control.AcquireAsync(needsControl: true))
+            {
+                Check("mouse held does not block acquire", h.State == "ai");
+                Check("mouse move suppressed while ai",
+                    h.Control.SimulatePhysicalMouse(0, down: false));
+                h.Control.SimulatePhysicalMouse(1, down: false);
+                h.Control.SimulatePhysicalMouse(2, down: true);
+                h.Control.SimulatePhysicalMouse(2, down: false);
+                h.Control.DrainEventsForTests();
+                Check("still ai after mouse input", h.State == "ai");
+                lease.Checkpoint();
+            }
+            Check("ready immediately after mouse lease", h.State == "ready");
+            Check("mouse does not delay reacquire",
+                await AcquireCode(h.Control) == "ok");
+        }
+
         // Physical key in ready -> user; idle timeout -> ready + event.
         {
             var h = new Harness(idle: 5, consent: 0);
@@ -251,6 +277,22 @@ public static class ControlTests
             };
             Check("consent timeout with input refuses",
                 await AcquireCode(h.Control) == "USER_CONTROL");
+        }
+        {
+            // Mouse input during the consent countdown is not a refusal:
+            // an unattended timeout still allows.
+            var h = new Harness(idle: 5, consent: 10);
+            h.TapKey(0x41);
+            h.Answer = _ =>
+            {
+                h.Now += 0.1;
+                h.Control.SimulatePhysicalMouse(0, down: false);
+                h.Control.SimulatePhysicalMouse(1, down: true);
+                h.Control.SimulatePhysicalMouse(1, down: false);
+                return "timeout";
+            };
+            Check("consent timeout with mouse input allows",
+                await AcquireCode(h.Control) == "ok");
         }
         {
             var h = new Harness(idle: 5, consent: 10);

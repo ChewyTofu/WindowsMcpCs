@@ -118,8 +118,12 @@ internal sealed class TerminalSessions
         public List<CommandRecord> RecordOrder = new();
         public long CompletionSequence;
         // Completions at or below this sequence are the initial prompt,
-        // never a command completion. MaxValue until install finishes.
+        // never a command completion. MaxValue until the first prompt
+        // signal is seen, however late it arrives: the install wait is
+        // best-effort, so a slow shell's first signal can land during
+        // the first run and must still not count as its completion.
         public long ReadySequence = long.MaxValue;
+        public bool InstallPending = true;
         public bool ReaderDone;
         public bool Closed;
         // Serializes completion-waiting runs on this session so two
@@ -242,7 +246,18 @@ internal sealed class TerminalSessions
                         ++CompletionSequence,
                         BaseOffset + Buffer.Length, exitCode);
                     Completions.Add(completion);
-                    if (CompletionSequence > ReadySequence &&
+                    if (InstallPending)
+                    {
+                        // First signal ever: the install prompt, even
+                        // when it arrives after the install wait gave
+                        // up and a command is already queued behind it.
+                        InstallPending = false;
+                        ReadySequence = CompletionSequence;
+                        ConsumedSequence = CompletionSequence;
+                        if (completion.EndOffset > ConsumeCursor)
+                            ConsumeCursor = completion.EndOffset;
+                    }
+                    else if (CompletionSequence > ReadySequence &&
                         PendingCommands.Count > 0)
                         PendingCommands.Dequeue().Completion = completion;
                     PruneExpiredLocked();
@@ -350,6 +365,7 @@ internal sealed class TerminalSessions
                    new[] { "-NoLogo", "-NoExit", "-NoProfile" })
                 : ("cmd.exe", new[] { "/Q" });
             var proc = WinProcessLauncher.Start(file, args, cwd: cwd,
+                env: SessionEnvironment(shellKey),
                 stdin: StdInMode.Pipe, stdout: StdOutMode.Pipe,
                 stderr: StdErrMode.MergeWithStdout, noWindow: true);
             session = new Session
@@ -380,6 +396,25 @@ internal sealed class TerminalSessions
         }
         finally { session.RunGate.Release(); }
         return session;
+    }
+
+    // A cmd session launched from another terminal session inherits
+    // that shell's PROMPT environment variable, whose OSC 133 marks
+    // would make the child's very first prompt look like the install
+    // signal and the install prompt look like the first command's
+    // completion. Start cmd with the plain default prompt; shell
+    // integration then installs its own prompt command.
+    private static Dictionary<string, string>? SessionEnvironment(
+        string shellKey)
+    {
+        if (shellKey != "cmd") return null;
+        var env = new Dictionary<string, string>(
+            StringComparer.OrdinalIgnoreCase);
+        foreach (System.Collections.DictionaryEntry entry in
+                 Environment.GetEnvironmentVariables())
+            env[(string)entry.Key] = (string)entry.Value!;
+        env["PROMPT"] = "$P$G";
+        return env;
     }
 
     private static void OpenMirror(Session session)
@@ -490,9 +525,16 @@ internal sealed class TerminalSessions
     {
         var exitCode = session.Proc.ExitCode;
         Completion? last;
+        long completionSequence, readySequence;
+        bool installPending;
         lock (session.Gate)
+        {
             last = session.Completions.LastOrDefault(
                 c => c.Sequence > session.ReadySequence);
+            completionSequence = session.CompletionSequence;
+            readySequence = session.ReadySequence;
+            installPending = session.InstallPending;
+        }
         return new JsonObject
         {
             ["session_id"] = session.Id,
@@ -513,6 +555,10 @@ internal sealed class TerminalSessions
                 ? null : JsonValue.Create(last.EndOffset),
             ["last_command_exit_code"] = last?.ExitCode == null
                 ? null : JsonValue.Create(last.ExitCode.Value),
+            ["completion_sequence"] = completionSequence,
+            ["ready_sequence"] = readySequence == long.MaxValue
+                ? null : JsonValue.Create(readySequence),
+            ["install_pending"] = installPending,
         };
     }
 
@@ -577,8 +623,15 @@ internal sealed class TerminalSessions
         }
         lock (session.Gate)
         {
-            session.ReadySequence = session.CompletionSequence;
-            session.ConsumedSequence = session.CompletionSequence;
+            if (session.CompletionSequence > 0)
+            {
+                session.InstallPending = false;
+                session.ReadySequence = session.CompletionSequence;
+                session.ConsumedSequence = session.CompletionSequence;
+            }
+            // No signal yet: leave InstallPending/ReadySequence alone
+            // so the late first signal is still treated as the
+            // install prompt by Append, not as a command completion.
             session.ConsumeCursor = session.BaseOffset +
                 session.Buffer.Length;
         }

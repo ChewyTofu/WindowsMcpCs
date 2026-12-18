@@ -67,9 +67,12 @@ internal sealed class ControlOptions
 /// States: disabled / unavailable / user / ready / ai /
 /// takeover_pending. AI ownership lasts until the outer call ends (a
 /// Batch lease holds it across steps), Ctrl+Alt+Shift+Backspace, or
-/// release=true. Mouse movement/buttons never take the desktop back;
-/// only a physical keyboard press does, and while AI owns the desktop
-/// low-level hooks suppress physical input (injected input passes).
+/// release=true. Mouse movement/buttons/wheel never take the desktop
+/// back, mark user activity, or block acquisition; the only user
+/// release is Ctrl+Alt+Shift+Backspace. Physical keyboard activity
+/// outside a lease marks the user state until idle, and while AI owns
+/// the desktop low-level hooks suppress physical input (injected
+/// input passes).
 /// Before a new control period a consent countdown may ask the person
 /// (default 10 s, 0 = off): Allow starts immediately with a 1 s grace,
 /// Deny/close refuses and does not ask again until idle, an unattended
@@ -103,7 +106,7 @@ public sealed class ControlState : IDisposable
     // Refused, ignored while working, or took the desktop back: do not ask again until idle.
     private bool _declined;
     private double _consentStarted;
-    // Physical input stamped before this moment is not user activity: inf
+    // Keyboard input stamped before this moment is not user activity: inf
     // while the prompt is open, then the moment the person allowed control.
     private double _inputFloor;
     private string _state = "unavailable";
@@ -113,7 +116,7 @@ public sealed class ControlState : IDisposable
     // Outer calls (Batch) holding ownership across their GUI sub-calls.
     private int _holdDepth;
     private double _lastUser;
-    private double _lastPhysicalEvent; // Written before hook events enter the queue.
+    private double _lastKeyboardEvent; // Written before hook events enter the queue.
     private bool _visualArmed;
     private bool _visualPaused;
     private double _visualEventStamp;
@@ -233,10 +236,10 @@ public sealed class ControlState : IDisposable
 
     private double Now() => _options.Clock?.Invoke() ?? ControlClock.NowSeconds;
 
-    private double LastPhysicalEvent
+    private double LastKeyboardEvent
     {
-        get => Volatile.Read(ref _lastPhysicalEvent);
-        set => Volatile.Write(ref _lastPhysicalEvent, value);
+        get => Volatile.Read(ref _lastKeyboardEvent);
+        set => Volatile.Write(ref _lastKeyboardEvent, value);
     }
 
     private double Deadline
@@ -274,7 +277,7 @@ public sealed class ControlState : IDisposable
             : _fastTakeover ? "user"
             : _fastPending && _state == "ai" ? "takeover_pending"
             : _state;
-        var lastInput = Math.Max(_lastUser, LastPhysicalEvent);
+        var lastInput = Math.Max(_lastUser, LastKeyboardEvent);
         var wait = state == "user"
             ? Math.Max(0.0, lastInput + IdleTimeoutSeconds - now)
             : 0.0;
@@ -444,7 +447,7 @@ public sealed class ControlState : IDisposable
         _generation++;
         _visualArmed = state == "ai" && _overlay == null;
         _visualPaused = false;
-        _visualEventStamp = LastPhysicalEvent;
+        _visualEventStamp = LastKeyboardEvent;
         if (state != "takeover_pending") _fastPending = false;
         _suppress = _visualArmed && !_emergency;
         if (_stop)
@@ -461,17 +464,17 @@ public sealed class ControlState : IDisposable
     {
         // Zero means no input has been observed, even with a timeout
         // longer than uptime.
-        var stamp = LastPhysicalEvent;
+        var stamp = LastKeyboardEvent;
         var recent = stamp > 0 && stamp > _inputFloor
             && now - stamp < IdleTimeoutSeconds;
         if (_state == "ready" && recent)
         {
-            _lastUser = LastPhysicalEvent;
+            _lastUser = LastKeyboardEvent;
             return SetLocked("user");
         }
         if (_state == "user"
-            && _pressed.IsEmpty && _mouseDown.IsEmpty
-            && now - Math.Max(_lastUser, LastPhysicalEvent) >= IdleTimeoutSeconds)
+            && _pressed.IsEmpty
+            && now - Math.Max(_lastUser, LastKeyboardEvent) >= IdleTimeoutSeconds)
         {
             return SetLocked("ready");
         }
@@ -513,7 +516,7 @@ public sealed class ControlState : IDisposable
         Snapshot result;
         lock (_gate)
         {
-            var touched = LastPhysicalEvent > _consentStarted;
+            var touched = LastKeyboardEvent > _consentStarted;
             var granted = answer == "allow" || (answer == "timeout" && !touched);
             // Input that answered the prompt, or follows a click on Allow
             // within the grace, is not a takeover. Input after an
@@ -609,7 +612,7 @@ public sealed class ControlState : IDisposable
         lock (_gate)
         {
             changed = _emergency ? SetLocked("unavailable") : TickLocked(now);
-            if (!_pressed.IsEmpty || !_mouseDown.IsEmpty)
+            if (!_pressed.IsEmpty)
             {
                 throw new ControlDeniedException(
                     "PHYSICAL_INPUT_HELD", SnapshotLocked(now).ToJson());
@@ -913,15 +916,15 @@ public sealed class ControlState : IDisposable
         {
             if (_state != "ai" || _generation != generation || _visualPaused) return;
             if (_stop
-                || LastPhysicalEvent != _visualEventStamp
-                || !_pressed.IsEmpty || !_mouseDown.IsEmpty
+                || LastKeyboardEvent != _visualEventStamp
+                || !_pressed.IsEmpty
                 || _fastTakeover || _fastPending || _emergency)
                 return;
             InputLedger.Enable();
             _visualArmed = true;
             Deadline = Now() + 1.0;
             _suppress = true;
-            if (_stop || LastPhysicalEvent != _visualEventStamp)
+            if (_stop || LastKeyboardEvent != _visualEventStamp)
             {
                 _suppress = false;
                 _visualArmed = false;
@@ -943,7 +946,7 @@ public sealed class ControlState : IDisposable
             _suppress = false;
             _visualArmed = false;
             _visualPaused = true;
-            _visualEventStamp = LastPhysicalEvent;
+            _visualEventStamp = LastKeyboardEvent;
             InputLedger.BlockNew();
             return _generation;
         }
@@ -1127,9 +1130,9 @@ public sealed class ControlState : IDisposable
             {
                 var now = Now();
                 // A new server must not impose a cooldown without physical input.
-                var elapsed = now - LastPhysicalEvent;
-                var recentInput = LastPhysicalEvent > 0 && elapsed < IdleTimeoutSeconds;
-                if (recentInput) _lastUser = LastPhysicalEvent;
+                var elapsed = now - LastKeyboardEvent;
+                var recentInput = LastKeyboardEvent > 0 && elapsed < IdleTimeoutSeconds;
+                if (recentInput) _lastUser = LastKeyboardEvent;
                 SetLocked(recentInput ? "user" : "ready");
                 result = SnapshotLocked(now);
             }
@@ -1332,7 +1335,7 @@ public sealed class ControlState : IDisposable
                 changed = TickLocked(now);
                 // Queued events carry no stamp; if the newest input
                 // predates the consent floor, so does every queued event.
-                var userInput = kind == "key" && LastPhysicalEvent >= _inputFloor;
+                var userInput = kind == "key" && LastKeyboardEvent >= _inputFloor;
                 if (userInput && _state == "ai" && !_visualArmed)
                 {
                     // Physical input was delivered while the indicator was not armed.
@@ -1367,10 +1370,12 @@ public sealed class ControlState : IDisposable
     private static readonly HashSet<int> KoreanImeVks = new() { 0x15, 0x19 };
 
     /// <summary>
-    /// Core mouse-hook decision. Returns true to suppress. Mouse movement
-    /// and buttons never take the desktop back; buttons are tracked only
-    /// so a held button blocks a new AI call, and motion is swallowed
-    /// while AI owns the desktop.
+    /// Core mouse-hook decision. Returns true to suppress. Mouse
+    /// movement/buttons/wheel are not user activity for ownership:
+    /// they never stamp LastKeyboardEvent, so they cannot move the
+    /// state to user, refuse consent, or delay reacquisition. Buttons
+    /// are tracked only for delivered-input bookkeeping, and physical
+    /// mouse input is swallowed while AI owns the desktop.
     /// </summary>
     internal bool MouseHookCore((int Id, bool Down)? button, bool injected)
     {
@@ -1379,7 +1384,6 @@ public sealed class ControlState : IDisposable
         {
             if (button is { } b)
             {
-                LastPhysicalEvent = Now();
                 if (b.Down) _mouseDown[b.Id] = 0;
                 else _mouseDown.TryRemove(b.Id, out _);
             }
@@ -1403,7 +1407,7 @@ public sealed class ControlState : IDisposable
         if ((flags & 0x10) != 0) return false; // LLKHF_INJECTED: AI SendInput stays usable.
         try
         {
-            LastPhysicalEvent = Now();
+            LastKeyboardEvent = Now();
             modeSwitch = KoreanImeVks.Contains(vk)
                 || (vk is >= 0xF0 and <= 0xF6
                     && NlsModeScancodes.Contains(scanCode)
@@ -1674,9 +1678,9 @@ public sealed class ControlState : IDisposable
         var due = healthDone.Value + HealthInterval();
         lock (_gate)
         {
-            if (_state == "user" && _pressed.IsEmpty && _mouseDown.IsEmpty)
+            if (_state == "user" && _pressed.IsEmpty)
             {
-                var idleAt = Math.Max(_lastUser, LastPhysicalEvent) + IdleTimeoutSeconds;
+                var idleAt = Math.Max(_lastUser, LastKeyboardEvent) + IdleTimeoutSeconds;
                 if (idleAt > now) due = Math.Min(due, idleAt);
             }
         }
@@ -1818,14 +1822,14 @@ public sealed class ControlState : IDisposable
             if (!owner.Enabled
                 || (owner._state is not ("user" or "ready") && !idleAi)
                 || owner._emergency || owner._stop
-                || now - Math.Max(owner._lastUser, owner.LastPhysicalEvent)
+                || now - Math.Max(owner._lastUser, owner.LastKeyboardEvent)
                     < owner.IdleTimeoutSeconds
                 || (owner._pressed.IsEmpty && owner._mouseDown.IsEmpty))
                 return null;
             return (
                 owner._generation,
                 owner._lastUser,
-                owner.LastPhysicalEvent,
+                owner.LastKeyboardEvent,
                 owner._pressed.Keys.OrderBy(k => k).ToArray(),
                 owner._mouseDown.Keys.OrderBy(k => k).ToArray());
         }

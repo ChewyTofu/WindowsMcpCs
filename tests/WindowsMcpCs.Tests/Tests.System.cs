@@ -445,7 +445,18 @@ public static class SystemTests
         Action<string, object?, object?> eq)
     {
         var terminals = new TerminalSessions();
-        var cmd = terminals.Open("cmd", null, "test-run-cmd", false);
+        // A session launched from another terminal session inherits
+        // its OSC 133 PROMPT; the child must still tell the install
+        // prompt apart from the first command completion.
+        var inheritedPrompt = Environment.GetEnvironmentVariable("PROMPT");
+        Environment.SetEnvironmentVariable("PROMPT",
+            "$E]133;D$E\\$E]133;A$E\\$P$G");
+        TerminalSessions.Session cmd;
+        try { cmd = terminals.Open("cmd", null, "test-run-cmd", false); }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PROMPT", inheritedPrompt);
+        }
         try
         {
             check("terminal hidden session has no window",

@@ -88,6 +88,8 @@
 - 실제 config는 제한 계정 `muse`에게 읽기 전용으로 만들지 않습니다.
   config GUI가 `muse` 계정으로 실행돼 config를 저장해야 하므로, 읽기 전용이면 GUI 저장이 막힙니다.
 - 해시 등록 위치는 config의 `[hash_id] registry_root`에 설정합니다.
+- 데스크톱 제어 해제는 바깥 호출 종료 즉시 자동 해제와 `Ctrl+Alt+Shift+Backspace`만입니다.
+  마우스 이동·버튼·휠 입력을 사용자 활동으로 기록해 제어권을 풀거나 다음 획득을 막는 경로를 만들지 않습니다.
 
 ## upstream 커밋 반영 절차
 
