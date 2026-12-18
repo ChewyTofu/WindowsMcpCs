@@ -58,10 +58,14 @@ internal sealed class OverlayForm : Form
 
     public void SetBitmap(Bitmap bitmap, Point location)
     {
+        // Premultiplied disposes the source bitmap, so capture the size
+        // before handing it over; reading bitmap.Size afterwards throws
+        // ArgumentException ("Parameter is not valid") from GDI+.
+        var size = bitmap.Size;
         _bitmap?.Dispose();
         _bitmap = OverlayArt.Premultiplied(bitmap);
         _location = location;
-        Bounds = new Rectangle(location, bitmap.Size);
+        Bounds = new Rectangle(location, size);
         Push();
     }
 
@@ -91,10 +95,52 @@ internal sealed class OverlayForm : Form
         if (_bitmap == null || !IsHandleCreated) return;
         var screenDc = GetDC(IntPtr.Zero);
         var memDc = CreateCompatibleDC(screenDc);
-        var hBitmap = _bitmap.GetHbitmap(Color.FromArgb(0));
+        // A DIB section carries the premultiplied BGRA bytes (alpha
+        // included) that UpdateLayeredWindow with AC_SRC_ALPHA reads;
+        // Bitmap.GetHbitmap returns a device bitmap and drops alpha.
+        var info = new BitmapInfo
+        {
+            Header = new BitmapInfoHeader
+            {
+                Size = Marshal.SizeOf<BitmapInfoHeader>(),
+                Width = _bitmap.Width,
+                Height = -_bitmap.Height, // top-down
+                Planes = 1,
+                BitCount = 32,
+                Compression = 0, // BI_RGB
+            },
+        };
+        var hBitmap = CreateDIBSection(
+            memDc, ref info, 0, out var bits, IntPtr.Zero, 0);
+        if (hBitmap == IntPtr.Zero || bits == IntPtr.Zero)
+        {
+            var error = Marshal.GetLastWin32Error();
+            DeleteDC(memDc);
+            ReleaseDC(IntPtr.Zero, screenDc);
+            throw new InvalidOperationException(
+                $"CreateDIBSection failed (Win32 error {error})");
+        }
         var old = SelectObject(memDc, hBitmap);
         try
         {
+            var data = _bitmap.LockBits(
+                new Rectangle(0, 0, _bitmap.Width, _bitmap.Height),
+                ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                var rowBytes = _bitmap.Width * 4;
+                var row = new byte[rowBytes];
+                for (var y = 0; y < _bitmap.Height; y++)
+                {
+                    Marshal.Copy(
+                        IntPtr.Add(data.Scan0, y * data.Stride), row, 0, rowBytes);
+                    Marshal.Copy(row, 0, IntPtr.Add(bits, y * rowBytes), rowBytes);
+                }
+            }
+            finally
+            {
+                _bitmap.UnlockBits(data);
+            }
             var size = new NativeSize(_bitmap.Width, _bitmap.Height);
             var src = new NativePoint(0, 0);
             var dst = new NativePoint(_location.X, _location.Y);
@@ -105,8 +151,13 @@ internal sealed class OverlayForm : Form
                 SourceConstantAlpha = (byte)Math.Clamp(_opacity, 0, 255),
                 AlphaFormat = 1, // AC_SRC_ALPHA
             };
-            UpdateLayeredWindow(Handle, screenDc, ref dst, ref size,
-                memDc, ref src, 0, ref blend, 2); // ULW_ALPHA
+            if (!UpdateLayeredWindow(Handle, screenDc, ref dst, ref size,
+                    memDc, ref src, 0, ref blend, 2)) // ULW_ALPHA
+            {
+                throw new InvalidOperationException(
+                    "UpdateLayeredWindow failed " +
+                    $"(Win32 error {Marshal.GetLastWin32Error()})");
+            }
         }
         finally
         {
@@ -155,7 +206,35 @@ internal sealed class OverlayForm : Form
     private static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
     [DllImport("gdi32.dll")]
     private static extern bool DeleteObject(IntPtr obj);
-    [DllImport("user32.dll")]
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BitmapInfoHeader
+    {
+        public int Size;
+        public int Width;
+        public int Height;
+        public short Planes;
+        public short BitCount;
+        public int Compression;
+        public int SizeImage;
+        public int XPelsPerMeter;
+        public int YPelsPerMeter;
+        public int ClrUsed;
+        public int ClrImportant;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BitmapInfo
+    {
+        public BitmapInfoHeader Header;
+        public int Colors;
+    }
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern IntPtr CreateDIBSection(
+        IntPtr dc, ref BitmapInfo info, uint usage, out IntPtr bits,
+        IntPtr section, uint offset);
+    [DllImport("user32.dll", SetLastError = true)]
     private static extern bool UpdateLayeredWindow(
         IntPtr hwnd, IntPtr dstDc, ref NativePoint dst, ref NativeSize size,
         IntPtr srcDc, ref NativePoint src, int colorKey,

@@ -462,6 +462,7 @@ public static class ControlTests
         // Live overlay + hooks, only with an interactive desktop.
         if (ControlWin32.InteractiveDesktop())
         {
+            LiveLayeredWindowChecks();
             InputLedger.ResetForTests();
             var live = new ControlState(
                 enabled: true, idleTimeoutSeconds: 0.1, consentCountdownSeconds: 0,
@@ -477,6 +478,14 @@ public static class ControlTests
                     }
                     catch (ControlDeniedException exc) when (exc.Code == "USER_CONTROL")
                     {
+                        await Task.Delay(200);
+                    }
+                    catch (ControlPreemptedException exc)
+                        when (exc.Message.Contains("user"))
+                    {
+                        // The human touched input during the attempt;
+                        // retry. "unavailable" is an indicator failure
+                        // and must surface, not be retried away.
                         await Task.Delay(200);
                     }
                 }
@@ -502,6 +511,78 @@ public static class ControlTests
         }
 
         InputLedger.ResetForTests();
+    }
+
+    /// <summary>
+    /// Real layered-window path (UpdateLayeredWindow), not just bitmap
+    /// composition: every overlay artwork kind is pushed to an actual
+    /// OverlayForm, shown topmost, moved, faded, and disposed. Bitmap
+    /// checks alone missed a live ArgumentException that made the whole
+    /// indicator unavailable (2026-12-18).
+    /// </summary>
+    private static void LiveLayeredWindowChecks()
+    {
+        var cases = new (string Name, Func<Bitmap> Make, Point At)[]
+        {
+            ("edge strip", () => OverlayArt.EdgeBitmap(
+                1920, OverlayArt.Border, "top", ControlOverlay.Blue),
+                new Point(0, 0)),
+            ("edge strip amber", () => OverlayArt.EdgeBitmap(
+                OverlayArt.Border, 968, "left", ControlOverlay.Amber),
+                new Point(0, OverlayArt.Border)),
+            ("cursor aura", () => OverlayArt.CursorBitmap(ControlOverlay.Blue),
+                new Point(100, 100)),
+            ("ripple frame", () => OverlayArt.RippleFrame(4, ControlOverlay.Blue),
+                new Point(200, 200)),
+            ("flash strip", () => OverlayArt.FlashStripBitmap(
+                new Rectangle(0, 664, 1280, 56),
+                new Rectangle(0, 0, 1280, 720), fullScreen: true),
+                new Point(0, 664)),
+        };
+        foreach (var (name, make, at) in cases)
+        {
+            try
+            {
+                using var form = new OverlayForm();
+                form.SetBitmap(make(), at);
+                form.ShowTopmost();
+                System.Windows.Forms.Application.DoEvents();
+                form.SetOpacity(140);
+                form.MoveTo(new Point(at.X + 4, at.Y + 4));
+                System.Windows.Forms.Application.DoEvents();
+                form.Hide();
+                Check($"live layered window {name}", form.IsHandleCreated);
+            }
+            catch (Exception exc)
+            {
+                Check($"live layered window {name}", false, exc.ToString());
+            }
+        }
+
+        var notice = OverlayArt.NoticeBitmap(1920);
+        if (notice != null)
+        {
+            try
+            {
+                using var glow = new OverlayForm();
+                glow.SetBitmap(OverlayArt.NoticeGlowBitmap(
+                    notice.Width, notice.Height, ControlOverlay.Blue,
+                    OverlayArt.NoticeGlowPad), new Point(300, 60));
+                glow.ShowTopmost();
+                using var panel = new OverlayForm { Breathes = false };
+                panel.SetBitmap(notice, new Point(332, 92));
+                panel.ShowTopmost();
+                System.Windows.Forms.Application.DoEvents();
+                panel.Hide();
+                glow.Hide();
+                Check("live layered window notice+glow",
+                    panel.IsHandleCreated && glow.IsHandleCreated);
+            }
+            catch (Exception exc)
+            {
+                Check("live layered window notice+glow", false, exc.ToString());
+            }
+        }
     }
 
     /// <summary>
