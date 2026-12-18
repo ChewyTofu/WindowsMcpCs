@@ -124,8 +124,8 @@ internal sealed class AuthorizationConfig
     {
         // Development extends the safe Default preset and explicitly
         // allows every FileSystem leaf rule plus command execution
-        // (PowerShell / Terminal.open/run, one permission), so the
-        // terminal is allowed by default in Development.
+        // (terminal-session open/run and one-shot PowerShell, one
+        // permission), so command execution is allowed by default in Development.
         var development = new ModeConfig
         {
             Name = DevelopmentModeName,
@@ -246,16 +246,18 @@ internal static class KnownEntries
         [
             "HashId write (update/define/substitute/assign/convert)",
         ]),
-        // Command execution is one permission shown as ONE row:
-        // PowerShell and Terminal.open/run run the same commands
-        // and share the PowerShell rule (no separate TOML key).
+        // Command execution is one permission shown as ONE row,
+        // labelled by the normal path first: terminal-session
+        // open/run is the default, one-shot PowerShell is the
+        // exception path. Both share the PowerShell rule key
+        // (no separate TOML key).
         new("Command execution",
         [
-            "PowerShell / Terminal.open/run",
+            "Terminal session open/run / PowerShell (one-shot)",
         ]),
-        new("System \u2014 Terminal",
+        new("System \u2014 Terminal session",
         [
-            "Terminal.result", "Terminal.list", "Terminal.list", "Terminal.close",
+            "Terminal.result", "Terminal.list", "Terminal.close",
         ]),
         new("System \u2014 Process",
         [
@@ -283,7 +285,7 @@ internal static class KnownEntries
         "Files upload" => "FileSystem.write",
         "HashId write (update/define/substitute/assign/convert)" =>
             "FileSystem.write",
-        "PowerShell / Terminal.open/run" => "PowerShell",
+        "Terminal session open/run / PowerShell (one-shot)" => "PowerShell",
         _ => entry,
     };
 
@@ -360,7 +362,7 @@ internal static class KnownEntries
 
     // A config rule key is known when a grid row edits it: either the
     // row entry itself or the canonical key behind a display alias
-    // (PowerShell behind "PowerShell / Terminal.open/run"). Without
+    // (PowerShell behind the terminal-session command row). Without
     // the canonical keys, such rules reappear as duplicate "Other" rows.
     public static bool IsKnownEntry(string entry) =>
         Groups.SelectMany(g => g.Entries)
@@ -540,6 +542,13 @@ internal sealed class ServerSettings
     public bool ControlEnabled { get; set; } = true;
     public double IdleTimeoutSeconds { get; set; } = 0.1;
     public string TerminalDefaultShell { get; set; } = "cmd";
+    // [terminal] buffer_chars / max_output_chars: retained clean
+    // output per terminal session and the default one-response
+    // cap, in characters. Edited in units of 10,000 in the GUI.
+    // Command records have no count setting: they expire with
+    // their output range in the retained buffer.
+    public int TerminalBufferChars { get; set; } = 1_000_000;
+    public int TerminalMaxOutputChars { get; set; } = 50_000;
     public List<string> UnknownServerLines { get; } = [];
     public List<string> UnknownToolsLines { get; } = [];
     public List<string> UnknownControlLines { get; } = [];
@@ -598,6 +607,12 @@ internal sealed class ServerSettings
         if (!TerminalShells.Contains(TerminalDefaultShell))
             errors.Add(
                 $"terminal.default_shell must be one of {string.Join(", ", TerminalShells)}.");
+        if (TerminalBufferChars <= 0 || TerminalBufferChars % 10_000 != 0)
+            errors.Add(
+                "terminal.buffer_chars must be a positive multiple of 10000 characters.");
+        if (TerminalMaxOutputChars <= 0 || TerminalMaxOutputChars % 10_000 != 0)
+            errors.Add(
+                "terminal.max_output_chars must be a positive multiple of 10000 characters.");
         if (!double.IsFinite(IdleTimeoutSeconds) || IdleTimeoutSeconds <= 0)
             errors.Add("control.idle_timeout_seconds must be a finite positive number.");
         foreach (string tool in Exclude)

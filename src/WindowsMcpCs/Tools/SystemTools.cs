@@ -140,6 +140,12 @@ internal sealed class SystemTools(ServerConfig config, ControlState control)
 
     public async Task<ToolResult> Terminal(JsonObject a)
     {
+        // [terminal] session settings are re-read per call, like
+        // authorization: buffer cap and default response cap apply
+        // without a restart. A caller max_output_chars still wins.
+        config.Reload();
+        _terminals.ApplySettings(config.TerminalBufferChars,
+            config.TerminalMaxOutputChars);
         var rawMode = Args.Str(a, "mode") ?? "list";
         var mode = rawMode.Trim().ToLowerInvariant();
         if (mode.Length == 0) mode = "list";
@@ -186,7 +192,9 @@ internal sealed class SystemTools(ServerConfig config, ControlState control)
                         : TerminalSessions.DefaultRunTimeoutSeconds;
                 return ToolResult.StructuredResult(await _terminals.Run(
                     Args.Str(a, "session_id"), Args.Str(a, "command"),
-                    timeout, Args.Str(a, "command_id")));
+                    timeout, Args.Str(a, "command_id"),
+                    Args.IntOr(a, "max_output_chars",
+                        config.TerminalMaxOutputChars)));
             }
             case "result":
             {
@@ -201,7 +209,9 @@ internal sealed class SystemTools(ServerConfig config, ControlState control)
                 return ToolResult.StructuredResult(await _terminals.Result(
                     Args.Str(a, "session_id"),
                     Args.Has(a, "offset") ? Args.IntOr(a, "offset", 0) : null,
-                    timeout, Args.Str(a, "command_id")));
+                    timeout, Args.Str(a, "command_id"),
+                    Args.IntOr(a, "max_output_chars",
+                        config.TerminalMaxOutputChars)));
             }
             case "list":
                 return ToolResult.StructuredResult(_terminals.List());

@@ -231,20 +231,42 @@ public static class SystemTests
             "text is required when condition is text_exists");
 
         // Terminal slice boundaries
-        var (sliceText, sliceStart, sliceTrunc) =
-            TerminalSessions.Slice("hello", 10, 3);
-        Check("terminal slice clamp",
-            sliceText == "hello" && sliceStart == 10 && sliceTrunc);
-        var (pastText, pastStart, pastTrunc) =
-            TerminalSessions.Slice("hello", 0, 99);
+        var clampSlice = TerminalSessions.Slice("hello", 10, 3);
+        Check("terminal slice clamp output lost",
+            clampSlice.Text == "hello" && clampSlice.Start == 10 &&
+            clampSlice.Truncated && clampSlice.OutputLost &&
+            clampSlice.LostFromOffset == 3 &&
+            clampSlice.LostToOffset == 10 && !clampSlice.HasMore);
+        var pastSlice = TerminalSessions.Slice("hello", 0, 99);
         Check("terminal slice past end",
-            pastText == "" && pastStart == 99 && !pastTrunc);
-        var big = new string('x', TerminalSessions.MaxReturnChars + 5);
-        var (bigText, bigStart, bigTrunc) =
-            TerminalSessions.Slice(big, 0, 0);
-        Check("terminal slice cap",
-            bigText.Length == TerminalSessions.MaxReturnChars &&
-            bigStart == 5 && bigTrunc);
+            pastSlice.Text == "" && pastSlice.Start == 99 &&
+            !pastSlice.Truncated && !pastSlice.OutputLost);
+        var big = new string('x',
+            TerminalSessions.DefaultMaxOutputChars + 5);
+        var bigSlice = TerminalSessions.Slice(big, 0, 0);
+        Check("terminal slice default cap pages from start",
+            bigSlice.Text.Length ==
+                TerminalSessions.DefaultMaxOutputChars &&
+            bigSlice.Start == 0 &&
+            bigSlice.NextOffset ==
+                TerminalSessions.DefaultMaxOutputChars &&
+            bigSlice.Truncated && bigSlice.HasMore &&
+            !bigSlice.OutputLost);
+        var bigRest = TerminalSessions.Slice(big, 0,
+            bigSlice.NextOffset);
+        Check("terminal slice paging reconstructs whole range",
+            bigSlice.Text + bigRest.Text == big &&
+            !bigRest.HasMore && !bigRest.Truncated);
+        var smallCap = TerminalSessions.Slice("0123456789", 0, 0,
+            maxOutputChars: 4);
+        Check("terminal slice caller cap",
+            smallCap.Text == "0123" && smallCap.NextOffset == 4 &&
+            smallCap.HasMore && smallCap.Truncated);
+        var capError = "";
+        try { TerminalSessions.Slice("x", 0, 0, maxOutputChars: 0); }
+        catch (ArgumentException e) { capError = e.Message; }
+        Check("terminal slice invalid cap rejected",
+            capError.Contains("max_output_chars"), capError);
 
         // Terminal completion: incremental OSC 133 parser (pure).
         // The parser must find the completion signal no matter where
@@ -463,8 +485,8 @@ public static class SystemTests
                 requery["output"]!.GetValue<string>()
                     .Contains("hello-send"),
                 requery.ToJsonString());
-            check("terminal slice old range truncated",
-                TerminalSessions.Slice("abc", 100, 0).Truncated, "");
+            check("terminal slice old range output lost",
+                TerminalSessions.Slice("abc", 100, 0).OutputLost, "");
             // command_id: exact record recovery, duplicate rejection,
             // unknown/expired id error.
             var byId = await terminals.Run(cmd.Id,
@@ -495,7 +517,7 @@ public static class SystemTests
             catch (ArgumentException e) { unknownError = e.Message; }
             check("terminal command_id unknown or expired error",
                 unknownError.Contains("unknown or expired") &&
-                unknownError.Contains("1000"), unknownError);
+                unknownError.Contains("buffer"), unknownError);
             var timedById = await terminals.Run(cmd.Id,
                 "ping -n 3 127.0.0.1 >nul & echo id-late", 1, "cmd-2");
             var recoveredById = await terminals.Result(cmd.Id, null, 30,
@@ -563,9 +585,60 @@ public static class SystemTests
                 60);
             check("terminal run long output completes capped",
                 (bool)longOut["completed"]! && (bool)longOut["truncated"]! &&
-                longOut["output"]!.GetValue<string>().Length <=
-                    TerminalSessions.MaxReturnChars,
+                (bool)longOut["has_more"]! &&
+                !(bool)longOut["output_lost"]! &&
+                longOut["output"]!.GetValue<string>().Length ==
+                    TerminalSessions.DefaultMaxOutputChars &&
+                (int)longOut["next_offset"]! ==
+                    (int)longOut["offset"]! +
+                    TerminalSessions.DefaultMaxOutputChars,
                 longOut["output"]!.GetValue<string>().Length.ToString());
+            // Paging result from next_offset reconstructs the whole
+            // long output; the first segment holds the first lines,
+            // not the newest tail.
+            var assembled = longOut["output"]!.GetValue<string>();
+            var pageOffset = (int)longOut["next_offset"]!;
+            var pageGuard = 0;
+            while (pageGuard++ < 20)
+            {
+                var page = await terminals.Result(cmd.Id, pageOffset, 0);
+                assembled += page["output"]!.GetValue<string>();
+                if (!(bool)page["has_more"]!) break;
+                pageOffset = (int)page["next_offset"]!;
+            }
+            check("terminal result paging reconstructs long output",
+                assembled.Contains("long-line-1-") &&
+                assembled.Contains("long-line-3000-") &&
+                assembled.Length > TerminalSessions.DefaultMaxOutputChars,
+                assembled.Length.ToString());
+            // Caller-changed cap: small explicit cap, then page rest.
+            var smallRun = await terminals.Run(cmd.Id,
+                "echo 0123456789abcdef", 30, "cap-1", 5);
+            var smallRest = await terminals.Result(cmd.Id,
+                (int)smallRun["next_offset"]!, 0, "cap-1", 100);
+            check("terminal run caller max_output_chars",
+                smallRun["output"]!.GetValue<string>().Length == 5 &&
+                (bool)smallRun["has_more"]! &&
+                (smallRun["output"]!.GetValue<string>() +
+                    smallRest["output"]!.GetValue<string>())
+                    .Contains("0123456789abcdef"),
+                smallRun.ToJsonString() + smallRest.ToJsonString());
+            var badCapError = "";
+            try
+            {
+                await terminals.Run(cmd.Id, "echo x", 30, null, 0);
+            }
+            catch (ArgumentException e) { badCapError = e.Message; }
+            var badResultCapError = "";
+            try
+            {
+                await terminals.Result(cmd.Id, null, 0, null, -1);
+            }
+            catch (ArgumentException e) { badResultCapError = e.Message; }
+            check("terminal invalid max_output_chars rejected",
+                badCapError.Contains("max_output_chars") &&
+                badResultCapError.Contains("max_output_chars"),
+                badCapError + badResultCapError);
             // Slow command with a silent middle: completion, not
             // quietness, decides the return.
             var slow = await terminals.Run(cmd.Id,
@@ -624,6 +697,100 @@ public static class SystemTests
             check("terminal result missing session names restart unknown",
                 missingError.Contains("unknown") &&
                 missingError.Contains("not re-executed"), missingError);
+
+            // Retained-buffer loss is distinguished from paging:
+            // feeding past the 1M cap drops the oldest range and a
+            // result from offset 0 reports output_lost with the lost
+            // range, not merely truncated.
+            var lossSession = terminals.Open("cmd", null,
+                "test-run-loss", false);
+            try
+            {
+                var lossBase = TerminalSessions.Status(lossSession)
+                    ["output_offset"]!.GetValue<int>();
+                lossSession.Append(new string('y',
+                    TerminalSessions.MaxBufferChars + 100));
+                var loss = await terminals.Result(lossSession.Id,
+                    lossBase, 0, null, 10);
+                check("terminal buffer loss marked output_lost",
+                    (bool)loss["output_lost"]! &&
+                    (bool)loss["truncated"]! &&
+                    (int)loss["lost_from_offset"]! == lossBase &&
+                    (int)loss["lost_to_offset"]! > lossBase &&
+                    loss["output"]!.GetValue<string>().Length == 10,
+                    loss.ToJsonString()[..Math.Min(400,
+                        loss.ToJsonString().Length)]);
+            }
+            finally { terminals.Close(lossSession.Id); }
+
+            // No command-record count cap: over 1000 small commands
+            // keep the oldest record recoverable while its range is
+            // in the buffer; once output pushes that range out past
+            // a shrunken buffer cap, the record expires explicitly.
+            var emptyRun = await terminals.Run(cmd.Id, "rem", 30,
+                "empty-output");
+            check("terminal run output-less command completes",
+                (bool)emptyRun["completed"]! &&
+                !(bool)emptyRun["timed_out"]!,
+                emptyRun.ToJsonString());
+            // Simulated completions through the same parser/record
+            // path: 1005 real shell runs would dominate suite time
+            // without testing anything more about retention.
+            for (int i = 0; i < 1005; i++)
+            {
+                TerminalSessions.RegisterCommand(cmd, $"many-{i}",
+                    cmd.TotalOffset);
+                cmd.Append($"x{i}\r\n\u001b]133;D\u001b\\");
+            }
+            await terminals.Result(cmd.Id, null, 0, "many-1004");
+            var oldest = await terminals.Result(cmd.Id, null, 0,
+                "many-0");
+            check("terminal records over 1000 oldest recoverable",
+                (bool)oldest["completed"]!, oldest.ToJsonString());
+            terminals.ApplySettings(10_000, 50_000);
+            cmd.Append(new string('z', 30_000));
+            var expiredError = "";
+            try
+            {
+                await terminals.Result(cmd.Id, null, 0, "many-0");
+            }
+            catch (ArgumentException e) { expiredError = e.Message; }
+            check("terminal record expires with buffer range",
+                expiredError.Contains("unknown or expired") &&
+                expiredError.Contains("buffer"), expiredError);
+            terminals.ApplySettings(
+                TerminalSessions.MaxBufferChars,
+                TerminalSessions.DefaultMaxOutputChars);
+
+            // [terminal] buffer/response config: multiples of
+            // 10000 load, other values are explicit errors.
+            var cfgDir = Directory.CreateDirectory(Path.Combine(
+                Path.GetTempPath(),
+                "wmcp-terminal-config-" + Guid.NewGuid().ToString("N")));
+            try
+            {
+                var cfgPath = Path.Combine(cfgDir.FullName, "config.toml");
+                File.WriteAllText(cfgPath,
+                    "[terminal]\nbuffer_chars = 200000\n" +
+                    "max_output_chars = 100000\n");
+                var loaded = WindowsMcpCs.Authorization.ServerConfig
+                    .Load(cfgPath);
+                check("terminal config buffer and cap load",
+                    loaded.TerminalBufferChars == 200_000 &&
+                    loaded.TerminalMaxOutputChars == 100_000, "");
+                File.WriteAllText(cfgPath,
+                    "[terminal]\nbuffer_chars = 12345\n");
+                var cfgError = "";
+                try
+                {
+                    WindowsMcpCs.Authorization.ServerConfig.Load(cfgPath);
+                }
+                catch (ArgumentException e) { cfgError = e.Message; }
+                check("terminal config non-multiple rejected",
+                    cfgError.Contains("buffer_chars") &&
+                    cfgError.Contains("10000"), cfgError);
+            }
+            finally { cfgDir.Delete(recursive: true); }
 
             // Same-session concurrent sends serialize in order: the
             // second command is written only after the first completes.

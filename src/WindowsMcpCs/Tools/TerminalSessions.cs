@@ -20,18 +20,37 @@ namespace WindowsMcpCs.Tools;
 /// (with the exit code for PowerShell; cmd prompt strings have no
 /// exit-code code, so cmd completion carries no exit code) when the
 /// shell draws the next prompt. The pipe output is parsed incrementally
-/// as chunks arrive, so send/wait return on the completion signal
+/// as chunks arrive, so run/result return on the completion signal
 /// itself, never on output going quiet and never by rescanning output.
 /// </summary>
 internal sealed class TerminalSessions
 {
     internal const int MaxBufferChars = 1_000_000;
-    internal const int MaxCommandRecords = 1_000;
-    internal const int MaxReturnChars = 50_000;
+    internal const int DefaultMaxOutputChars = 50_000;
 
-    /// <summary>Default completion timeout for send/wait when neither
+    // Live [terminal] settings, refreshed from config per call.
+    // BufferChars is the one retained-output limit; command records
+    // have no count cap and expire with their output range.
+    public int BufferChars { get; private set; } = MaxBufferChars;
+    public int ConfiguredMaxOutputChars { get; private set; } =
+        DefaultMaxOutputChars;
+
+    public void ApplySettings(int bufferChars, int maxOutputChars)
+    {
+        CheckMaxOutputChars(maxOutputChars);
+        if (bufferChars <= 0)
+            throw new ArgumentException(
+                "terminal.buffer_chars must be a positive integer");
+        BufferChars = bufferChars;
+        ConfiguredMaxOutputChars = maxOutputChars;
+        lock (_gate)
+            foreach (var session in _sessions.Values)
+                session.ApplyBufferCap(bufferChars);
+    }
+
+    /// <summary>Default completion timeout for run/result when neither
     /// timeout_seconds nor wait_seconds is given. Changeable per call;
-    /// an explicit 0 means input-only for send and check-once for wait.</summary>
+    /// an explicit 0 means input-only for run and check-once for result.</summary>
     internal const double DefaultRunTimeoutSeconds = 300;
 
     private static readonly UTF8Encoding Utf8NoBom = new(false, false);
@@ -46,9 +65,11 @@ internal sealed class TerminalSessions
 
     /// <summary>One sent command's record, keyed by caller-chosen
     /// command_id when given. result by command_id waits on this exact
-    /// record; offset result is the auxiliary path. Records are kept
-    /// per session up to MaxCommandRecords, oldest completed first
-    /// evicted; an evicted or unknown id is an explicit error.</summary>
+    /// record; offset result is the auxiliary path. Records have no
+    /// count cap: a record lives while its output range remains in
+    /// the retained clean buffer and expires when that range is
+    /// pushed out past the buffer cap; an expired or unknown id is
+    /// an explicit error.</summary>
     internal sealed class CommandRecord
     {
         public string? CommandId;
@@ -77,11 +98,13 @@ internal sealed class TerminalSessions
             (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalSeconds;
         public StringBuilder Buffer = new();
         public int BaseOffset;
-        // Consume cursor: send/wait completion returns advance it to
-        // the completion offset, so the next send or default wait does
-        // not re-emit the consumed range. The retained clean buffer
-        // itself stays (up to MaxBufferChars) so an explicit-offset
-        // wait can re-query a consumed range after a lost response.
+        public int BufferCap = MaxBufferChars;
+        // Consume cursor: run/result completion returns advance it
+        // to the completion offset, so the next run or default
+        // result does not re-emit the consumed range. The retained
+        // clean buffer itself stays (up to BufferCap) so an
+        // explicit-offset result can re-query a consumed range
+        // after a lost response.
         public int ConsumeCursor;
         public long ConsumedSequence;
         public DateTimeOffset LastOutputAt = DateTimeOffset.Now;
@@ -149,18 +172,57 @@ internal sealed class TerminalSessions
             {
                 Buffer.Append(text);
                 LastOutputAt = DateTimeOffset.Now;
-                var overflow = Buffer.Length - MaxBufferChars;
-                if (overflow > 0)
+                TrimLocked();
+            }
+        }
+
+        public void ApplyBufferCap(int cap)
+        {
+            lock (Gate)
+            {
+                BufferCap = cap;
+                TrimLocked();
+            }
+        }
+
+        // Caller holds Gate. The retained clean buffer is the one
+        // storage limit: text past the cap drops from the front,
+        // and completed command records whose whole range fell
+        // behind the new base offset (and behind the consume
+        // cursor) expire with it. Output-less records expire the
+        // same way once later output pushes the base past them,
+        // so they cannot accumulate without bound while output
+        // flows; with no output at all nothing is lost and every
+        // record stays recoverable.
+        private void TrimLocked()
+        {
+            var overflow = Buffer.Length - BufferCap;
+            if (overflow > 0)
+            {
+                Buffer.Remove(0, overflow);
+                BaseOffset += overflow;
+            }
+            PruneExpiredLocked();
+        }
+
+        private void PruneExpiredLocked()
+        {
+            // Completions fully behind the kept buffer can no longer
+            // produce their output; keep the newest completion so
+            // status still reports the last one.
+            while (Completions.Count > 1 &&
+                   Completions[0].EndOffset < BaseOffset)
+                Completions.RemoveAt(0);
+            for (int i = RecordOrder.Count - 1; i >= 0; i--)
+            {
+                var record = RecordOrder[i];
+                if (record.Completion == null) continue;
+                int end = record.Completion.EndOffset;
+                if (end <= BaseOffset && end <= ConsumeCursor)
                 {
-                    Buffer.Remove(0, overflow);
-                    BaseOffset += overflow;
-                    // Completions fully behind the kept buffer can no
-                    // longer produce their output; keep the newest one
-                    // behind the base so wait still knows it happened.
-                    var behind = Completions.FindAll(
-                        c => c.EndOffset < BaseOffset);
-                    if (behind.Count > 1)
-                        Completions.RemoveRange(0, behind.Count - 1);
+                    RecordOrder.RemoveAt(i);
+                    if (record.CommandId != null)
+                        CommandRecords.Remove(record.CommandId);
                 }
             }
         }
@@ -183,48 +245,68 @@ internal sealed class TerminalSessions
                     if (CompletionSequence > ReadySequence &&
                         PendingCommands.Count > 0)
                         PendingCommands.Dequeue().Completion = completion;
-                    if (Completions.Count > 10_000)
-                        Completions.RemoveRange(0,
-                            Completions.Count - 10_000);
+                    PruneExpiredLocked();
                 }
                 NotifyChanged();
             });
         }
 
-        public (string Text, int Start, bool Truncated) SliceFrom(int offset) =>
-            SliceRange(offset, TotalOffset);
+        public SliceResult SliceFrom(int offset,
+            int maxOutputChars = DefaultMaxOutputChars) =>
+            SliceRange(offset, TotalOffset, maxOutputChars);
 
-        public (string Text, int Start, bool Truncated) SliceRange(
-            int offset, int endOffset)
+        public SliceResult SliceRange(int offset, int endOffset,
+            int maxOutputChars = DefaultMaxOutputChars)
         {
             lock (Gate)
                 return Slice(Buffer.ToString(), BaseOffset, offset,
-                    endOffset);
+                    endOffset, maxOutputChars);
         }
     }
 
-    /// <summary>slice_from: newest MaxReturnChars kept, offset may be
-    /// negative (clamped to the buffer base, truncated) or past the end
-    /// (empty text, offset reported as given). endOffset bounds the
-    /// slice (a completion offset) when it is inside the buffer.</summary>
-    internal static (string Text, int Start, bool Truncated) Slice(
-        string buffer, int baseOffset, int offset, int? endOffset = null)
+    /// <summary>One returned output segment. NextOffset is the offset
+    /// to pass to the next result query to continue paging; HasMore
+    /// says a further segment exists inside the requested range.
+    /// OutputLost distinguishes text actually dropped past the
+    /// retained-buffer cap from a merely paged (truncated) return.</summary>
+    internal sealed record SliceResult(string Text, int Start,
+        int NextOffset, int EndOffset, bool Truncated, bool HasMore,
+        bool OutputLost, int? LostFromOffset, int? LostToOffset);
+
+    internal static void CheckMaxOutputChars(int maxOutputChars)
     {
-        var truncated = offset < baseOffset;
+        if (maxOutputChars <= 0)
+            throw new ArgumentException(
+                "max_output_chars must be a positive integer " +
+                "(default 50000; raise it or page with result offset " +
+                "for longer output)");
+    }
+
+    /// <summary>Return at most maxOutputChars from the start of the
+    /// requested range (never the newest tail), so paging forward
+    /// from NextOffset reconstructs the whole range. An offset behind
+    /// the retained base is output_lost; an offset past the end
+    /// returns empty text with the offset reported as given.</summary>
+    internal static SliceResult Slice(string buffer, int baseOffset,
+        int offset, int? endOffset = null,
+        int maxOutputChars = DefaultMaxOutputChars)
+    {
+        CheckMaxOutputChars(maxOutputChars);
+        var requestedEnd = endOffset ?? baseOffset + buffer.Length;
+        var outputLost = offset < baseOffset && requestedEnd > offset;
         var start = Math.Max(offset, baseOffset);
         var index = Math.Min(start - baseOffset, buffer.Length);
-        var endIndex = endOffset == null
-            ? buffer.Length
-            : Math.Clamp(endOffset.Value - baseOffset, index, buffer.Length);
-        var text = buffer[index..endIndex];
-        if (text.Length > MaxReturnChars)
-        {
-            var dropped = text.Length - MaxReturnChars;
-            text = text[dropped..];
-            start += dropped;
-            truncated = true;
-        }
-        return (text, start, truncated);
+        var endIndex = Math.Clamp(requestedEnd - baseOffset, index,
+            buffer.Length);
+        var available = endIndex - index;
+        var take = Math.Min(available, maxOutputChars);
+        var text = buffer[index..(index + take)];
+        var nextOffset = start + take;
+        var hasMore = take < available;
+        return new SliceResult(text, start, nextOffset, requestedEnd,
+            outputLost || hasMore, hasMore, outputLost,
+            outputLost ? offset : null,
+            outputLost ? Math.Min(baseOffset, requestedEnd) : null);
     }
 
     private readonly Dictionary<string, Session> _sessions = new();
@@ -273,7 +355,7 @@ internal sealed class TerminalSessions
             session = new Session
             {
                 Id = sessionId, Shell = shellKey, Cwd = cwd, Proc = proc,
-                Visible = visibleValue,
+                Visible = visibleValue, BufferCap = BufferChars,
             };
             if (visibleValue)
             {
@@ -519,20 +601,28 @@ internal sealed class TerminalSessions
     private static async Task<(bool Completed, bool TimedOut,
         Completion? Completion)> WaitForCompletionAsync(
         Session session, int startOffset, double timeoutSeconds,
-        long afterSequence = 0)
+        long afterSequence = 0, bool emptyAtStart = false)
     {
         var deadline = DateTimeOffset.Now +
                        TimeSpan.FromSeconds(timeoutSeconds);
+        // An output-less command completes exactly at startOffset.
+        // That counts only when afterSequence already excludes every
+        // earlier completion (run and default result); an explicit
+        // offset re-query must not match the previous completion
+        // sitting at that offset, so it requires EndOffset past it.
+        bool Matches(Completion c) =>
+            c.Sequence > session.ReadySequence &&
+            c.Sequence > afterSequence &&
+            (emptyAtStart
+                ? c.EndOffset >= startOffset
+                : c.EndOffset > startOffset);
         while (true)
         {
             Completion? found;
             bool readerDone, closed;
             lock (session.Gate)
             {
-                found = session.Completions.FirstOrDefault(c =>
-                    c.Sequence > session.ReadySequence &&
-                    c.Sequence > afterSequence &&
-                    c.EndOffset > startOffset);
+                found = session.Completions.FirstOrDefault(Matches);
                 readerDone = session.ReaderDone;
                 closed = session.Closed;
             }
@@ -552,10 +642,7 @@ internal sealed class TerminalSessions
             // and one before capture is seen by this re-check.
             lock (session.Gate)
             {
-                if (session.Completions.Any(c =>
-                        c.Sequence > session.ReadySequence &&
-                        c.Sequence > afterSequence &&
-                        c.EndOffset > startOffset) ||
+                if (session.Completions.Any(Matches) ||
                     session.ReaderDone || session.Closed)
                     continue;
             }
@@ -570,10 +657,7 @@ internal sealed class TerminalSessions
                 // completion racing the deadline still counts.
                 lock (session.Gate)
                 {
-                    found = session.Completions.FirstOrDefault(c =>
-                        c.Sequence > session.ReadySequence &&
-                        c.Sequence > afterSequence &&
-                        c.EndOffset > startOffset);
+                    found = session.Completions.FirstOrDefault(Matches);
                 }
                 if (found != null) return (true, false, found);
                 return (false, true, null);
@@ -597,18 +681,27 @@ internal sealed class TerminalSessions
 
     private static JsonObject CompletionResult(Session session,
         int startOffset, bool completed, bool timedOut,
-        Completion? completion)
+        Completion? completion,
+        int maxOutputChars = DefaultMaxOutputChars)
     {
         var endOffset = completion?.EndOffset ?? session.TotalOffset;
-        var (text, start, truncated) =
-            session.SliceRange(startOffset, endOffset);
+        var slice = session.SliceRange(startOffset, endOffset,
+            maxOutputChars);
         var result = Status(session);
-        result["output"] = text;
-        result["offset"] = start;
-        result["next_offset"] = endOffset;
+        result["output"] = slice.Text;
+        result["offset"] = slice.Start;
+        result["next_offset"] = slice.NextOffset;
+        result["output_end_offset"] = slice.EndOffset;
         result["completion_offset"] = completion == null
             ? null : JsonValue.Create(completion.EndOffset);
-        result["truncated"] = truncated;
+        result["truncated"] = slice.Truncated;
+        result["has_more"] = slice.HasMore;
+        result["output_lost"] = slice.OutputLost;
+        result["lost_from_offset"] = slice.LostFromOffset == null
+            ? null : JsonValue.Create(slice.LostFromOffset.Value);
+        result["lost_to_offset"] = slice.LostToOffset == null
+            ? null : JsonValue.Create(slice.LostToOffset.Value);
+        result["max_output_chars"] = maxOutputChars;
         result["completed"] = completed;
         result["timed_out"] = timedOut;
         var code = completion?.ExitCode ??
@@ -619,7 +712,7 @@ internal sealed class TerminalSessions
         return result;
     }
 
-    private static CommandRecord RegisterCommand(Session session,
+    internal static CommandRecord RegisterCommand(Session session,
         string? commandId, int startOffset)
     {
         lock (session.Gate)
@@ -630,7 +723,7 @@ internal sealed class TerminalSessions
                     $"command_id {PyText.Repr(commandId)} is already used " +
                     $"in session {PyText.Repr(session.Id)}; command_id " +
                     "must be unique per session while its record is " +
-                    $"retained (up to {MaxCommandRecords} records)");
+                    "retained in the session output buffer");
             var record = new CommandRecord
             {
                 CommandId = string.IsNullOrEmpty(commandId)
@@ -641,14 +734,6 @@ internal sealed class TerminalSessions
             session.RecordOrder.Add(record);
             if (record.CommandId != null)
                 session.CommandRecords[record.CommandId] = record;
-            while (session.RecordOrder.Count > MaxCommandRecords)
-            {
-                var oldest = session.RecordOrder[0];
-                if (oldest.Completion == null) break;
-                session.RecordOrder.RemoveAt(0);
-                if (oldest.CommandId != null)
-                    session.CommandRecords.Remove(oldest.CommandId);
-            }
             return record;
         }
     }
@@ -686,7 +771,9 @@ internal sealed class TerminalSessions
     }
 
     private static async Task<JsonObject> ResultByCommandIdAsync(
-        Session session, string commandId, double timeoutSeconds)
+        Session session, string commandId, double timeoutSeconds,
+        int? offset = null,
+        int maxOutputChars = DefaultMaxOutputChars)
     {
         CommandRecord record;
         lock (session.Gate)
@@ -697,11 +784,19 @@ internal sealed class TerminalSessions
                     $"unknown or expired command_id " +
                     $"{PyText.Repr(commandId)} in session " +
                     $"{PyText.Repr(session.Id)}; command records are " +
-                    $"retained up to {MaxCommandRecords} per session " +
-                    "and the oldest completed records expire first; " +
+                    "retained while their output range stays in the " +
+                    "session clean-output buffer and expire when that " +
+                    "range is pushed out past the buffer cap; " +
                     "the command was not re-executed");
             record = found;
         }
+        var segmentOffset = offset ?? record.StartOffset;
+        if (segmentOffset < record.StartOffset)
+            throw new ArgumentException(
+                $"offset {segmentOffset} is before command_id " +
+                $"{PyText.Repr(commandId)} start offset " +
+                $"{record.StartOffset}; page from the run/result " +
+                "next_offset instead");
         var deadline = DateTimeOffset.Now +
             TimeSpan.FromSeconds(timeoutSeconds);
         while (true)
@@ -718,8 +813,14 @@ internal sealed class TerminalSessions
             {
                 if (record.StartOffset >= session.ConsumeCursor)
                     Consume(session, completion);
-                var done = CompletionResult(session, record.StartOffset,
-                    completed: true, timedOut: false, completion);
+                if (segmentOffset > completion.EndOffset)
+                    throw new ArgumentException(
+                        $"offset {segmentOffset} is past command_id " +
+                        $"{PyText.Repr(commandId)} completion offset " +
+                        $"{completion.EndOffset}");
+                var done = CompletionResult(session, segmentOffset,
+                    completed: true, timedOut: false, completion,
+                    maxOutputChars);
                 return AnnotateRecord(done, session, record,
                     completed: true);
             }
@@ -727,17 +828,19 @@ internal sealed class TerminalSessions
             {
                 Consume(session, null);
                 var exited = CompletionResult(session,
-                    record.StartOffset, completed: true,
-                    timedOut: false, completion: null);
+                    segmentOffset, completed: true,
+                    timedOut: false, completion: null,
+                    maxOutputChars);
                 return AnnotateRecord(exited, session, record,
                     completed: true);
             }
             var remaining = deadline - DateTimeOffset.Now;
             if (remaining <= TimeSpan.Zero)
             {
-                var timed = CompletionResult(session, record.StartOffset,
+                var timed = CompletionResult(session, segmentOffset,
                     completed: false,
-                    timedOut: timeoutSeconds > 0, completion: null);
+                    timedOut: timeoutSeconds > 0, completion: null,
+                    maxOutputChars);
                 return AnnotateRecord(timed, session, record,
                     completed: false);
             }
@@ -768,11 +871,13 @@ internal sealed class TerminalSessions
     /// the command_id after a timeout or a lost response.</summary>
     public async Task<JsonObject> Run(string? sessionId, string? command,
         double timeoutSeconds = DefaultRunTimeoutSeconds,
-        string? commandId = null)
+        string? commandId = null,
+        int maxOutputChars = DefaultMaxOutputChars)
     {
         if (command == null)
             throw new ArgumentException("command is required for mode 'run'");
         CheckTimeout(timeoutSeconds);
+        CheckMaxOutputChars(maxOutputChars);
         var session = Get(sessionId);
         using var killable = Killable.Register(
             $"terminal_session: terminal session {session.Id} " +
@@ -791,7 +896,8 @@ internal sealed class TerminalSessions
             session.MirrorWrite($"> {command}\n");
             Write(session, command);
             var inputResult = CompletionResult(session, inputStart,
-                completed: false, timedOut: false, completion: null);
+                completed: false, timedOut: false, completion: null,
+                maxOutputChars);
             return AnnotateRecord(inputResult, session, inputRecord,
                 completed: false);
         }
@@ -811,10 +917,10 @@ internal sealed class TerminalSessions
             Write(session, command);
             var (completed, timedOut, completion) =
                 await WaitForCompletionAsync(session, startOffset,
-                    timeoutSeconds, afterSequence);
+                    timeoutSeconds, afterSequence, emptyAtStart: true);
             if (completed) Consume(session, completion);
             var result = CompletionResult(session, startOffset,
-                completed, timedOut, completion);
+                completed, timedOut, completion, maxOutputChars);
             return AnnotateRecord(result, session, record, completed);
         }
         finally { session.RunGate.Release(); }
@@ -831,9 +937,11 @@ internal sealed class TerminalSessions
     /// never re-executed.</summary>
     public async Task<JsonObject> Result(string? sessionId, int? offset,
         double timeoutSeconds = DefaultRunTimeoutSeconds,
-        string? commandId = null)
+        string? commandId = null,
+        int maxOutputChars = DefaultMaxOutputChars)
     {
         CheckTimeout(timeoutSeconds);
+        CheckMaxOutputChars(maxOutputChars);
         if (offset is < 0)
             throw new ArgumentException("offset must be >= 0 for mode 'result'");
         Session session;
@@ -848,7 +956,7 @@ internal sealed class TerminalSessions
         }
         if (!string.IsNullOrEmpty(commandId))
             return await ResultByCommandIdAsync(session, commandId,
-                timeoutSeconds);
+                timeoutSeconds, offset, maxOutputChars);
         int startOffset;
         long afterSequence;
         lock (session.Gate)
@@ -863,13 +971,14 @@ internal sealed class TerminalSessions
         }
         var (completed, timedOut, completion) =
             await WaitForCompletionAsync(session, startOffset,
-                timeoutSeconds, afterSequence);
+                timeoutSeconds, afterSequence,
+                emptyAtStart: offset == null);
         if (completed && (offset == null ||
                 startOffset >= session.ConsumeCursor))
             Consume(session, completion);
         return AnnotateRecord(
             CompletionResult(session, startOffset, completed,
-                timedOut, completion),
+                timedOut, completion, maxOutputChars),
             session, RecordFor(session, completion), completed);
     }
 

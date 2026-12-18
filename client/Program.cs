@@ -33,7 +33,12 @@ using System.Threading;
 // limit), so one HTTP wait is kept to a changeable segment
 // (--result-segment-seconds, default 240) and renewed with Terminal
 // result from the same offset until the caller's total timeout. Renewal
-// never re-executes the command.
+// never re-executes the command. Output paging: when the caller did
+// not set max_output_chars, a truncated Terminal run/result segment
+// (has_more) is followed with result queries from next_offset and the
+// segments are assembled into the full output. An explicit
+// max_output_chars is the caller's own cap: it is respected, never
+// paged past, and truncated/next_offset are reported as returned.
 internal static class Program
 {
     private const int DefaultTimeoutSeconds = 300;
@@ -302,8 +307,9 @@ internal static class Program
     // command) until the total timeout. A transport failure between
     // segments retries the same wait while total time remains.
     private static async Task<JsonObject> SegmentedResultAsync(
-        McpClient client, Options opt, string sessionId, int offset,
-        double totalTimeoutSeconds, string? commandId = null)
+        McpClient client, Options opt, string sessionId, int? offset,
+        double totalTimeoutSeconds, string? commandId = null,
+        JsonNode? maxOutputChars = null)
     {
         var deadline = DateTimeOffset.UtcNow +
             TimeSpan.FromSeconds(totalTimeoutSeconds);
@@ -324,21 +330,9 @@ internal static class Program
                     new JsonObject
                     {
                         ["name"] = "Terminal",
-                        ["arguments"] = commandId is not null
-                            ? new JsonObject
-                            {
-                                ["mode"] = "result",
-                                ["session_id"] = sessionId,
-                                ["command_id"] = commandId,
-                                ["timeout_seconds"] = segment,
-                            }
-                            : new JsonObject
-                            {
-                                ["mode"] = "result",
-                                ["session_id"] = sessionId,
-                                ["offset"] = offset,
-                                ["timeout_seconds"] = segment,
-                            },
+                        ["arguments"] = ResultArguments(sessionId,
+                            offset, segment, commandId,
+                            maxOutputChars),
                     },
                     timeoutSeconds: HttpTimeoutFor(opt, segment,
                         "Terminal result segment"));
@@ -360,6 +354,113 @@ internal static class Program
         }
     }
 
+    private static JsonObject ResultArguments(string sessionId,
+        int? offset, double timeoutSeconds, string? commandId,
+        JsonNode? maxOutputChars)
+    {
+        var args = new JsonObject
+        {
+            ["mode"] = "result",
+            ["session_id"] = sessionId,
+            ["timeout_seconds"] = timeoutSeconds,
+        };
+        if (offset is not null) args["offset"] = offset.Value;
+        if (commandId is not null) args["command_id"] = commandId;
+        if (maxOutputChars is not null)
+            args["max_output_chars"] = maxOutputChars.DeepClone();
+        return args;
+    }
+
+    private static JsonObject? StructuredOf(JsonObject result) =>
+        result["structuredContent"] as JsonObject;
+
+    private static bool BoolField(JsonObject obj, string name) =>
+        obj[name] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+
+    private static int? IntField(JsonObject obj, string name) =>
+        obj[name] is JsonValue v && v.TryGetValue<int>(out var i)
+            ? i : null;
+
+    // Assemble paged Terminal output when the caller set no explicit
+    // max_output_chars: follow next_offset with result queries until
+    // has_more is false. A transport failure on a page retries the
+    // same offset (the command is never re-executed). An explicit
+    // caller cap is respected by the caller of this helper, which
+    // simply does not invoke assembly in that case.
+    private static async Task<JsonObject> AssemblePagedOutputAsync(
+        McpClient client, Options opt, string sessionId,
+        string? commandId, JsonObject result)
+    {
+        var structured = StructuredOf(result);
+        if (structured is null || !BoolField(structured, "has_more"))
+            return result;
+        var output = new StringBuilder(
+            structured["output"]?.GetValue<string>() ?? "");
+        var outputLost = BoolField(structured, "output_lost");
+        while (BoolField(structured, "has_more"))
+        {
+            var next = IntField(structured, "next_offset")
+                ?? throw new InvalidOperationException(
+                    "Terminal result has_more without next_offset; " +
+                    "cannot page the remaining output");
+            var page = await SegmentedResultAsync(client, opt,
+                sessionId, next,
+                Math.Max(opt.ResultSegmentSeconds, 30), commandId);
+            var pageStructured = StructuredOf(page)
+                ?? throw new InvalidOperationException(
+                    "Terminal result page carries no structuredContent");
+            var pageNext = IntField(pageStructured, "next_offset");
+            if (BoolField(pageStructured, "has_more") &&
+                (pageNext is null || pageNext <= next))
+                throw new InvalidOperationException(
+                    "Terminal result paging did not advance " +
+                    $"next_offset past {next}");
+            output.Append(
+                pageStructured["output"]?.GetValue<string>() ?? "");
+            outputLost |= BoolField(pageStructured, "output_lost");
+            foreach (var key in new[]
+                     {
+                         "next_offset", "has_more", "output_end_offset",
+                         "completion_offset", "completed", "timed_out",
+                         "running", "command_exit_code",
+                         "command_state", "already_delivered",
+                         "consume_cursor", "output_offset",
+                     })
+                if (pageStructured[key] is { } value)
+                    structured[key] = value.DeepClone();
+            structured["output"] = output.ToString();
+            structured["truncated"] = outputLost;
+            structured["output_lost"] = outputLost;
+            structured["assembled_pages"] =
+                (IntField(structured, "assembled_pages") ?? 1) + 1;
+        }
+        // Mirror the assembled output into the text content block,
+        // which carries the same JSON result.
+        if (result["content"] is JsonArray content)
+            foreach (var block in content)
+                if (block is JsonObject blockObj &&
+                    blockObj["text"] is JsonValue tv &&
+                    tv.TryGetValue<string>(out var text))
+                {
+                    try
+                    {
+                        if (JsonNode.Parse(text) is JsonObject parsed &&
+                            parsed.ContainsKey("output"))
+                        {
+                            parsed["output"] = output.ToString();
+                            parsed["next_offset"] =
+                                structured["next_offset"]?.DeepClone();
+                            parsed["has_more"] = false;
+                            parsed["truncated"] = outputLost;
+                            parsed["output_lost"] = outputLost;
+                            blockObj["text"] = parsed.ToJsonString();
+                        }
+                    }
+                    catch { /* not JSON text */ }
+                }
+        return result;
+    }
+
     private static async Task<int> CaptureOffsetAsync(McpClient client,
         string sessionId)
     {
@@ -377,6 +478,27 @@ internal static class Program
     private static async Task<JsonObject> CallToolAsync(McpClient client,
         Options opt, string name, JsonObject arguments)
     {
+        var result = await CallToolCoreAsync(client, opt, name,
+            arguments);
+        // Explicit caller cap: respected, never paged past.
+        if (arguments["max_output_chars"] is not null) return result;
+        if (!IsTerminalResultCall(name, arguments, out _, out _))
+            return result;
+        string? sessionId = arguments["session_id"] is JsonValue sv &&
+            sv.TryGetValue<string>(out var sid) ? sid : null;
+        if (sessionId is null) return result;
+        string? commandId = arguments["command_id"] is JsonValue cv &&
+            cv.TryGetValue<string>(out var cid) && cid.Length > 0
+            ? cid : StructuredOf(result)?["command_id"] is JsonValue rv &&
+                rv.TryGetValue<string>(out var rid) ? rid : null;
+        return await AssemblePagedOutputAsync(client, opt, sessionId,
+            commandId, result);
+    }
+
+    private static async Task<JsonObject> CallToolCoreAsync(
+        McpClient client, Options opt, string name,
+        JsonObject arguments)
+    {
         if (!IsTerminalResultCall(name, arguments, out var mode,
                 out var serverTimeout) || serverTimeout <= 0)
             return await client.SendAsync("tools/call",
@@ -389,11 +511,18 @@ internal static class Program
         if (mode == "result" && sessionId is not null &&
             serverTimeout > opt.ResultSegmentSeconds)
         {
-            var offset = NumberArg(arguments, "offset") is { } given
+            string? resultCommandId =
+                arguments["command_id"] is JsonValue rcv &&
+                rcv.TryGetValue<string>(out var rcid) && rcid.Length > 0
+                    ? rcid : null;
+            int? offset = NumberArg(arguments, "offset") is { } given
                 ? (int)given
-                : await CaptureOffsetAsync(client, sessionId);
+                : resultCommandId is not null
+                    ? null
+                    : await CaptureOffsetAsync(client, sessionId);
             return await SegmentedResultAsync(client, opt, sessionId,
-                offset, serverTimeout);
+                offset, serverTimeout, resultCommandId,
+                arguments["max_output_chars"]);
         }
 
         var segmentedRun = mode == "run" && sessionId is not null &&
@@ -455,7 +584,7 @@ internal static class Program
                 if (remaining > 0)
                     return await SegmentedResultAsync(client, opt,
                         sessionId!, preRunOffset.Value, remaining,
-                        commandId);
+                        commandId, arguments["max_output_chars"]);
             }
             return result;
         }
@@ -471,7 +600,8 @@ internal static class Program
                 var remaining = Math.Max(1, serverTimeout -
                     (DateTimeOffset.UtcNow - started).TotalSeconds);
                 return await SegmentedResultAsync(client, opt, sessionId!,
-                    preRunOffset.Value, remaining, commandId);
+                    preRunOffset.Value, remaining, commandId,
+                    arguments["max_output_chars"]);
             }
             catch (Exception waitEx)
             {

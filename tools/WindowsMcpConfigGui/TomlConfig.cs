@@ -177,8 +177,9 @@ internal static class TomlConfig
 
 
     /// <summary>
-    /// Command execution is one permission: Terminal.start/send share
-    /// the PowerShell rule. Legacy Terminal.start/send rules are folded
+    /// Command execution is one permission: terminal-session open/run
+    /// shares the PowerShell rule. Legacy Terminal.start/send rules
+    /// (removed mode names) are folded
     /// into PowerShell (only when the mode has no PowerShell rule) and
     /// removed, so saved TOML has a single command-execution rule.
     /// </summary>
@@ -356,6 +357,12 @@ internal static class TomlConfig
                     case ("terminal", "default_shell"):
                         settings.TerminalDefaultShell = ParseString(value);
                         break;
+                    case ("terminal", "buffer_chars"):
+                        settings.TerminalBufferChars = ParseInt(value, "terminal.buffer_chars");
+                        break;
+                    case ("terminal", "max_output_chars"):
+                        settings.TerminalMaxOutputChars = ParseInt(value, "terminal.max_output_chars");
+                        break;
                     case ("control", "idle_timeout_seconds"):
                         settings.IdleTimeoutSeconds = ParseDouble(value, "control.idle_timeout_seconds");
                         break;
@@ -423,6 +430,8 @@ internal static class TomlConfig
         var terminal = new StringBuilder();
         terminal.AppendLine("[terminal]");
         terminal.AppendLine($"default_shell = {Quote(settings.TerminalDefaultShell)}");
+        terminal.AppendLine($"buffer_chars = {settings.TerminalBufferChars.ToString(CultureInfo.InvariantCulture)}");
+        terminal.AppendLine($"max_output_chars = {settings.TerminalMaxOutputChars.ToString(CultureInfo.InvariantCulture)}");
         foreach (string line in settings.UnknownTerminalLines)
             terminal.AppendLine(line);
 
@@ -866,7 +875,7 @@ internal static class SelfTest
                 throw new InvalidOperationException(
                     $"Default preset {leaf} should be an explicit leaf rule.");
         // Command execution is one permission shown as one row.
-        if (KnownEntries.Canonical("PowerShell / Terminal.start/send") != "PowerShell" ||
+        if (KnownEntries.Canonical("Terminal session open/run / PowerShell (one-shot)") != "PowerShell" ||
             KnownEntries.Groups.Single(g => g.Name == "Command execution").Entries.Length != 1 ||
             presetMode.Tools.ContainsKey("Terminal.start") ||
             presetMode.Tools.ContainsKey("Terminal.send") ||
@@ -885,7 +894,7 @@ internal static class SelfTest
         foreach (string expected in new[]
                  {
                      "GUI control \u2014 App", "App launch", "Command execution",
-                     "System \u2014 Terminal", "System \u2014 Process",
+                     "System \u2014 Terminal session", "System \u2014 Process",
                      "System \u2014 Registry", "System \u2014 Clipboard",
                  })
             if (!groupNames.Contains(expected))
@@ -1100,7 +1109,7 @@ internal static class SelfTest
                     "GUI control \u2014 App", "GUI control", "App launch",
                     "Observation", "Files",
                     "Binary files", "HashId", "Command execution",
-                    "System \u2014 Terminal",
+                    "System \u2014 Terminal session",
                     "System \u2014 Process", "System \u2014 Registry",
                     "System \u2014 Clipboard", "System \u2014 Other",
                 }))
@@ -1310,6 +1319,8 @@ internal static class SelfTest
 
             [terminal]
             default_shell = "powershell"
+            buffer_chars = 200000
+            max_output_chars = 100000
             future_terminal_key = true
 
             [control]
@@ -1331,7 +1342,10 @@ internal static class SelfTest
             !server.Exclude.SequenceEqual(new[] { "Registry", "Process" }) ||
             !server.ControlEnabled ||
             server.IdleTimeoutSeconds != 0.1 ||
-            server.TerminalDefaultShell != "powershell" || server.Validate().Count != 0)
+            server.TerminalDefaultShell != "powershell" ||
+            server.TerminalBufferChars != 200000 ||
+            server.TerminalMaxOutputChars != 100000 ||
+            server.Validate().Count != 0)
             throw new InvalidOperationException("Server settings parse wrong.");
         var authOnly = TomlConfig.Parse(serverOriginal, out _);
         string mergedAll = TomlConfig.MergeAll(serverOriginal, authOnly, server);
@@ -1345,6 +1359,7 @@ internal static class SelfTest
                      "exclude = [\"Registry\", \"Process\"]",
                      "idle_timeout_seconds = 0.1",
                      "[terminal]", "default_shell = \"powershell\"",
+                     "buffer_chars = 200000", "max_output_chars = 100000",
                      "future_terminal_key = true",
                      "consent_countdown_seconds = 0",
                      "active_mode = \"Default\"", "PowerShell = \"ask\"",
@@ -1354,17 +1369,24 @@ internal static class SelfTest
         var serverRoundTrip = TomlConfig.ParseServer(mergedAll, out var serverWarnings2);
         if (serverWarnings2.Count > 0 || serverRoundTrip.AuthKey != "dummy-auth-key-123" ||
             !serverRoundTrip.AllowBackground ||
-            serverRoundTrip.Transport != "streamable-http")
+            serverRoundTrip.Transport != "streamable-http" ||
+            serverRoundTrip.TerminalBufferChars != 200000 ||
+            serverRoundTrip.TerminalMaxOutputChars != 100000)
             throw new InvalidOperationException("Server settings round-trip changed values.");
         // Edited server values save while authorization survives.
         server.Port = 9000;
         server.TerminalDefaultShell = "cmd";
+        server.TerminalBufferChars = 300000;
+        server.TerminalMaxOutputChars = 20000;
         server.Exclude = ["Registry"];
         string edited = TomlConfig.MergeAll(mergedAll, authOnly, server);
         if (!edited.Contains("port = 9000") || !edited.Contains("exclude = [\"Registry\"]") ||
             edited.Contains("policy =") ||
             !edited.Contains("auth_key = \"dummy-auth-key-123\"") ||
             !edited.Contains("default_shell = \"cmd\"") ||
+            !edited.Contains("buffer_chars = 300000") ||
+            !edited.Contains("max_output_chars = 20000") ||
+            !edited.Contains("future_terminal_key = true") ||
             !edited.Contains("PowerShell = \"ask\""))
             throw new InvalidOperationException("Edited server settings merge wrong:\n" + edited);
         // Fresh configs exclude Registry and Process by default; parsing
@@ -1427,8 +1449,9 @@ internal static class SelfTest
         {
             Transport = "carrier-pigeon", Host = "bad host", Port = 70000,
             IdleTimeoutSeconds = 0, TerminalDefaultShell = "fish",
+            TerminalBufferChars = 12345, TerminalMaxOutputChars = 0,
         };
-        if (invalid.Validate().Count < 5)
+        if (invalid.Validate().Count < 7)
             throw new InvalidOperationException("Server validation must reject invalid values.");
 
         TomlConfig.SaveAtomic(outputPath, merged);

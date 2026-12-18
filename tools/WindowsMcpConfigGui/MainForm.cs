@@ -20,6 +20,17 @@ internal sealed class MainForm : Form
     private readonly CheckBox _controlEnabledBox = new() { Text = "Enabled", Appearance = Appearance.Button, Width = 96, Height = 28, Margin = new Padding(0, 3, 0, 3), TextAlign = ContentAlignment.MiddleCenter };
     private readonly TextBox _idleTimeoutBox = new() { Width = 90 };
     private readonly DarkComboBox _terminalShellBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 180 };
+    // Values are in units of 10,000 characters (100 = 1,000,000).
+    private readonly NumericUpDown _terminalBufferBox = new()
+    {
+        Width = 120, Minimum = 1, Maximum = 100_000, Increment = 1,
+        ThousandsSeparator = true,
+    };
+    private readonly NumericUpDown _terminalMaxOutputBox = new()
+    {
+        Width = 120, Minimum = 1, Maximum = 100_000, Increment = 1,
+        ThousandsSeparator = true,
+    };
     private string _originalText = "";
     private bool _loading;
     private bool _dirty;
@@ -328,11 +339,11 @@ internal sealed class MainForm : Form
         var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
         var panel = new TableLayoutPanel
         {
-            Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 14,
+            Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 17,
             Padding = new Padding(14), Tag = "panel",
             Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
         };
-        for (int i = 0; i < 14; i++)
+        for (int i = 0; i < 17; i++)
             panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         // Span the scroll viewport so the panel background uses the
         // full tab width instead of clustering at the left.
@@ -362,9 +373,23 @@ internal sealed class MainForm : Form
         panel.Controls.Add(SectionLabel("Desktop control"), 0, 8);
         AddSetting(panel, 9, "Control", _controlEnabledBox, 96);
         AddSetting(panel, 10, "Idle timeout sec", _idleTimeoutBox, 90);
-        panel.Controls.Add(SectionLabel("Terminal"), 0, 11);
+        panel.Controls.Add(SectionLabel("Terminal session"), 0, 11);
         _terminalShellBox.Items.AddRange(ServerSettings.TerminalShells);
         AddSetting(panel, 12, "Default shell", _terminalShellBox, 220);
+        AddSetting(panel, 13, "Output buffer x10k", _terminalBufferBox, 140);
+        AddSetting(panel, 14, "Response cap x10k", _terminalMaxOutputBox, 140);
+        var terminalNote = new Label
+        {
+            Text = "Values are in units of 10,000 characters. Buffer keeps " +
+                   "that much clean output per terminal session; " +
+                   "command records expire when their output leaves the buffer " +
+                   "(no separate record count). Response cap is the default " +
+                   "max_output_chars; a caller value still wins. Both apply " +
+                   "without a server restart.",
+            AutoSize = false, Dock = DockStyle.Fill, Height = 44,
+            Margin = new Padding(0, 4, 0, 0),
+        };
+        panel.Controls.Add(terminalNote, 1, 15);
         var note = new Label
         {
             Text = "Server, tools, and control settings are saved together with " +
@@ -373,14 +398,14 @@ internal sealed class MainForm : Form
                    "is masked, never logged, and written back exactly as loaded " +
                    "unless you edit it. Unchecked tools are written to " +
                    "[tools] exclude and disappear from tools/list; transport, " +
-                   "host, port, and tool changes need a server restart. The terminal " +
-                   "default shell applies to the next Terminal session without " +
+                   "host, port, and tool changes need a server restart. The terminal-session " +
+                   "default shell applies to the next terminal session without " +
                    "a restart. Background run is off by default: with it off, " +
                    "the server refuses to start when no console window is " +
                    "visible (hidden or detached launch).",
             AutoSize = false, Dock = DockStyle.Fill, Height = 72, Margin = new Padding(0, 10, 0, 0),
         };
-        panel.Controls.Add(note, 0, 13);
+        panel.Controls.Add(note, 0, 16);
         panel.SetColumnSpan(note, 2);
         scroll.Controls.Add(panel);
         tab.Controls.Add(scroll);
@@ -476,6 +501,12 @@ internal sealed class MainForm : Form
             _controlEnabledBox.Checked = _server.ControlEnabled;
             _idleTimeoutBox.Text = _server.IdleTimeoutSeconds.ToString("0.###", CultureInfo.InvariantCulture);
             _terminalShellBox.SelectedItem = _server.TerminalDefaultShell;
+            _terminalBufferBox.Value = Math.Clamp(
+                _server.TerminalBufferChars / 10_000,
+                (int)_terminalBufferBox.Minimum, (int)_terminalBufferBox.Maximum);
+            _terminalMaxOutputBox.Value = Math.Clamp(
+                _server.TerminalMaxOutputChars / 10_000,
+                (int)_terminalMaxOutputBox.Minimum, (int)_terminalMaxOutputBox.Maximum);
         }
         finally { _loading = false; }
     }
@@ -509,6 +540,8 @@ internal sealed class MainForm : Form
             errors.Add("control.idle_timeout_seconds must be a finite positive number.");
         _server.TerminalDefaultShell =
             _terminalShellBox.SelectedItem as string ?? _server.TerminalDefaultShell;
+        _server.TerminalBufferChars = (int)_terminalBufferBox.Value * 10_000;
+        _server.TerminalMaxOutputChars = (int)_terminalMaxOutputBox.Value * 10_000;
         errors.AddRange(_server.Validate());
         return errors.Distinct().ToList();
     }
@@ -611,6 +644,8 @@ internal sealed class MainForm : Form
                      _transportBox, _hostBox, _portBox, _authKeyBox,
                      _allowBackgroundBox,
                      _controlEnabledBox, _idleTimeoutBox,
+                     _terminalShellBox, _terminalBufferBox,
+                     _terminalMaxOutputBox,
                  })
         {
             control.TextChanged += (_, _) => { if (!_loading) { MarkDirty(); RefreshValidation(); } };
@@ -618,6 +653,8 @@ internal sealed class MainForm : Form
                 combo.SelectedIndexChanged += (_, _) => { if (!_loading) { MarkDirty(); RefreshValidation(); } };
             if (control is CheckBox check)
                 check.CheckedChanged += (_, _) => { if (!_loading) { MarkDirty(); RefreshValidation(); } };
+            if (control is NumericUpDown numeric)
+                numeric.ValueChanged += (_, _) => { if (!_loading) { MarkDirty(); RefreshValidation(); } };
         }
         foreach (var box in _toolBoxes.Values)
             box.CheckedChanged += (_, _) => { if (!_loading) { MarkDirty(); RefreshValidation(); } };

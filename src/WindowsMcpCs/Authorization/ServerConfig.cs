@@ -52,8 +52,13 @@ public sealed partial class ServerConfig
     public double ControlIdleTimeoutSeconds { get; set; } = 0.1;
     public double ControlConsentCountdownSeconds { get; set; } = 10;
 
-    // [terminal]
+    // [terminal] terminal-session settings. Buffer and response
+    // caps are in characters, edited in the config GUI in units of
+    // 10,000. Command records have no count cap: they live while
+    // their output range stays in the retained buffer.
     public string DefaultShell { get; set; } = "cmd";
+    public int TerminalBufferChars { get; set; } = 1_000_000;
+    public int TerminalMaxOutputChars { get; set; } = 50_000;
 
     // [hash_id] (C#-only addition)
     public string? HashRegistryRoot { get; set; }
@@ -186,7 +191,7 @@ public sealed partial class ServerConfig
     /// <summary>
     /// Reload authorization if the config content changed since last
     /// call (py AuthorizationManager.refresh). Only [authorization] and
-    /// [terminal] default_shell are refreshed; removed keys reset.
+    /// [terminal] session settings are refreshed; removed keys reset.
     /// </summary>
     public void Reload()
     {
@@ -222,6 +227,8 @@ public sealed partial class ServerConfig
                 Authorization = AuthorizationModel.ParseAuthorization(
                     data.GetValueOrDefault("authorization"));
                 DefaultShell = ParseDefaultShell(data);
+                (TerminalBufferChars, TerminalMaxOutputChars) =
+                    ParseTerminalLimits(data);
                 AuthorizationError = null;
                 _loggedDigest = null;
             }
@@ -247,6 +254,27 @@ public sealed partial class ServerConfig
             ? ValidateTerminalDefaultShell(raw)
             : "cmd";
     }
+
+    private static (int Buffer, int MaxOutput)
+        ParseTerminalLimits(Dictionary<string, object?> data)
+    {
+        var terminal = Section(data, "terminal");
+        int buffer = terminal.TryGetValue("buffer_chars", out var b)
+            ? ValidateTerminalChars(b, "terminal.buffer_chars") : 1_000_000;
+        int maxOutput = terminal.TryGetValue("max_output_chars", out var m)
+            ? ValidateTerminalChars(m, "terminal.max_output_chars") : 50_000;
+        return (buffer, maxOutput);
+    }
+
+    public static int ValidateTerminalChars(object? raw, string key)
+    {
+        int value = StrictInt(raw, key);
+        if (value <= 0 || value % 10_000 != 0)
+            throw new ArgumentException(
+                $"{key} must be a positive multiple of 10000 characters, got {value}");
+        return value;
+    }
+
 
     private void ApplyFull(Dictionary<string, object?> data, string path)
     {
@@ -345,6 +373,8 @@ public sealed partial class ServerConfig
 
         if (terminal.TryGetValue("default_shell", out var shellRaw))
             DefaultShell = ValidateTerminalDefaultShell(shellRaw);
+        (TerminalBufferChars, TerminalMaxOutputChars) =
+            ParseTerminalLimits(data);
 
         if (hashId.TryGetValue("registry_root", out var registryRaw))
             HashRegistryRoot = StrictString(registryRaw,
@@ -555,10 +585,17 @@ public sealed partial class ServerConfig
             lines.Add("");
         }
 
+        var terminalLines = new List<string>();
         if (DefaultShell != "cmd")
+            terminalLines.Add($"default_shell = {TomlString(DefaultShell)}");
+        if (TerminalBufferChars != 1_000_000)
+            terminalLines.Add($"buffer_chars = {TerminalBufferChars}");
+        if (TerminalMaxOutputChars != 50_000)
+            terminalLines.Add($"max_output_chars = {TerminalMaxOutputChars}");
+        if (terminalLines.Count > 0)
         {
             lines.Add("[terminal]");
-            lines.Add($"default_shell = {TomlString(DefaultShell)}");
+            lines.AddRange(terminalLines);
             lines.Add("");
         }
 

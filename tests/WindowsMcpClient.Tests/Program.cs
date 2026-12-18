@@ -558,6 +558,14 @@ try
             case "run" when terminalBehavior == "disconnect":
                 ctx.Response.Abort();
                 break;
+            case "run" when terminalBehavior.StartsWith("paging"):
+                await Respond(ctx, 200, RpcResult(id,
+                    Result("{\"completed\":true,\"output\":\"part1-\"," +
+                        "\"offset\":42,\"next_offset\":48," +
+                        "\"output_end_offset\":54,\"has_more\":true," +
+                        "\"truncated\":true,\"output_lost\":false," +
+                        "\"command_id\":\"" + runCommandId + "\"}")));
+                break;
             case "run" when terminalBehavior == "slow":
                 await Task.Delay(2500);
                 await Respond(ctx, 200, RpcResult(id,
@@ -567,6 +575,25 @@ try
                 var waitOffset = msg?["params"]?["arguments"]?["offset"]
                     ?.GetValue<int>() ?? -1;
                 var call = Interlocked.Increment(ref waitCalls);
+                if (terminalBehavior.StartsWith("paging"))
+                {
+                    if (terminalBehavior == "paging-disconnect" &&
+                        call == 1)
+                    {
+                        ctx.Response.Abort();
+                        break;
+                    }
+                    await Respond(ctx, 200, RpcResult(id,
+                        Result("{\"completed\":true," +
+                            "\"output\":\"part2\"," +
+                            "\"offset\":" + waitOffset + "," +
+                            "\"next_offset\":54," +
+                            "\"output_end_offset\":54," +
+                            "\"has_more\":false," +
+                            "\"truncated\":false," +
+                            "\"output_lost\":false}")));
+                    break;
+                }
                 if (terminalBehavior.StartsWith("segment-"))
                 {
                     var seg = msg?["params"]?["arguments"]?["timeout_seconds"]
@@ -662,6 +689,44 @@ try
     Check("terminal segmented result disconnect between renewals",
         r.Exit == 0 && r.Out.Contains("recovered-42") && waitCalls == 3 &&
         r.Err.Contains("renewing result"),
+        r.Out + r.Err + $" waitCalls={waitCalls}");
+
+    // Output paging assembly: no explicit max_output_chars means
+    // the client follows next_offset and assembles the full output;
+    // an explicit cap is respected and never paged past; a
+    // disconnect during paging retries the same offset.
+    terminalBehavior = "paging";
+    waitCalls = 0;
+    lock (gate) terminalModes.Clear();
+    r = await RunClient(new[] { "--endpoint", endpoint, "call-tool",
+        "--name", "Terminal", "--arguments-file", sendArgs });
+    Check("terminal default cap auto-assembles paged output",
+        r.Exit == 0 && r.Out.Contains("part1-part2") &&
+        r.Out.Contains("\"has_more\":false") && waitCalls == 1 &&
+        terminalModes.Count(m => m == "run") == 1,
+        r.Out + r.Err + $" waitCalls={waitCalls}");
+    var explicitCapArgs = WriteFile("terminal-explicit-cap.json",
+        """{"mode":"run","session_id":"work","command":"echo hi","timeout_seconds":30,"max_output_chars":6}""");
+    terminalBehavior = "paging";
+    waitCalls = 0;
+    lock (gate) terminalModes.Clear();
+    r = await RunClient(new[] { "--endpoint", endpoint, "call-tool",
+        "--name", "Terminal", "--arguments-file", explicitCapArgs });
+    Check("terminal explicit max_output_chars respected no paging",
+        r.Exit == 0 && r.Out.Contains("part1-") &&
+        !r.Out.Contains("part2") &&
+        r.Out.Contains("\"truncated\":true") &&
+        r.Out.Contains("\"next_offset\":48") && waitCalls == 0,
+        r.Out + r.Err + $" waitCalls={waitCalls}");
+    terminalBehavior = "paging-disconnect";
+    waitCalls = 0;
+    lock (gate) terminalModes.Clear();
+    r = await RunClient(new[] { "--endpoint", endpoint, "call-tool",
+        "--name", "Terminal", "--arguments-file", sendArgs });
+    Check("terminal paging disconnect recovers same offset",
+        r.Exit == 0 && r.Out.Contains("part1-part2") &&
+        waitCalls == 2 &&
+        terminalModes.Count(m => m == "run") == 1,
         r.Out + r.Err + $" waitCalls={waitCalls}");
 
     // ---------- file transfer ----------

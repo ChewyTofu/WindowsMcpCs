@@ -51,7 +51,8 @@
   All commands with authentication were verified against a test instance with a
   throwaway config and a dummy key; the record and its scope are in the
   [README client section](README.md#client).
-- `Terminal` sessions are pipe-only.
+- Terminal sessions (`Terminal`) are the normal command path and are pipe-only.
+  The one-shot `PowerShell` tool is the exception path, distinct from a session, used only when no state is needed such as checking a session problem's cause.
   The interactive real-console mode was removed; the default window is the one-way mirror, and `visible=false` opens no window.
   `run` returns with the output on the OSC 133 completion signal, so `result` is normally unnecessary.
   On a lost response, do not re-send; recover with `wait` from the pre-run offset.

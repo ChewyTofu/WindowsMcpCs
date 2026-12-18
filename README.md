@@ -28,7 +28,7 @@ flowchart LR
         Auth["Authorization layer<br/>per-mode allow·ask·deny"] --> Tools["Tool execution"]
     end
     Tools --> Desk["Desktop<br/>screen view and control"]
-    Tools --> Cmd["Commands<br/>PowerShell·Terminal·Batch"]
+    Tools --> Cmd["Commands<br/>Terminal session·Batch"]
     Tools --> Files["Files<br/>FileSystem and /files transfer"]
     GUI["Config GUI"] -->|"saves modes and permissions"| Auth
     User["User"] -->|"ask approval, desktop reclaim"| Auth
@@ -278,12 +278,18 @@ So the following was changed:
   Offsets count positions in the clean output buffer with control strings stripped, not raw stream byte positions.
   `run` and the default `result` consume their command range: on completion the consume cursor (`consume_cursor`) advances to the completion point, so the next `run` and default `result` do not re-emit the consumed range.
   The retained buffer itself is kept up to its cap, so an explicit-offset `result` can re-query a consumed range.
-  Ranges dropped past the cap are reported with `truncated=true`.
+  Ranges actually dropped past the retained cap (`[terminal] buffer_chars`, default 1,000,000 chars per session, editable in the config GUI in units of 10,000 chars) are reported with `output_lost=true` and `lost_from_offset`/`lost_to_offset`, distinct from a merely paged `truncated=true` return.
+  One `run`/`result` response is capped by `max_output_chars`, changeable by the caller; when the caller sets none, `[terminal] max_output_chars` (default 50000, editable in the config GUI in units of 10,000 chars) is the default.
+  Both settings must be positive multiples of 10000 or they are explicit errors, and both apply from the next terminal-session call without a server restart.
+  A truncated response carries `offset`, `next_offset`, `output_end_offset`, and `has_more`; paging `result` with `offset=next_offset` reconstructs the whole output.
+  The client assembles those segments automatically only when the caller set no `max_output_chars`.
+  An explicit caller cap is respected, never paged past, and `truncated` with the next offset is reported as returned.
   `run` and `result` both read that same clean buffer.
   After a `run` timeout or a lost response, calling `result` with the `command_id` is the primary recovery path.
   `run` accepts a caller-chosen `command_id`, and the client generates one before sending so a lost response is recovered by the same id.
   A duplicate `command_id` in one session is rejected.
-  Command records are retained up to 1000 per session with the oldest completed expiring first; an expired or unknown id is an explicit error.
+  Command records have no count cap.
+  A record lives while its output range remains in the retained buffer and expires when that range is pushed out and lost; an expired or unknown id is an explicit error.
   Offset-based `result` remains as the auxiliary path.
   Command record states are `running`, `completed`, and `delivered`, and the `result` response carries `already_delivered`.
   The server cannot know whether the client received a response, so complete duplicate suppression is impossible.
@@ -295,7 +301,10 @@ So the following was changed:
   When subagents work in parallel, each agent runs its own client and sessions are assigned per agent.
   Sharing one session guarantees neither command order nor output attribution.
   An explicit `timeout_seconds=0` is input-only and returns immediately.
-  Command execution is one permission, so `Terminal.open` and `Terminal.run` have no rule of their own and follow the `PowerShell` rule.
+  Command execution is one permission, so terminal-session `open`/`run` have no rule of their own and follow the `PowerShell` rule.
+- **One-shot `PowerShell` tool**: the exception path, distinct from a terminal session.
+  Each call spawns a PowerShell process, runs one command, and exits, so no session state remains.
+  Terminal sessions are the normal command path; the one-shot tool is only for cases that need no state, such as checking a session problem's cause.
 - **Occluded-window capture `Screenshot`**: a named window is captured even while other windows cover it.
   A minimized window is never silently restored without an explicit request, and authorization follows the existing `Screenshot` rule.
 - **Desktop-control auto-release**: ownership ends as soon as the outer call ends.
