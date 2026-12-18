@@ -170,6 +170,13 @@ client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<host>/mcp li
   VM background commands were repeatedly observed SIGTERM-killed at about 607 seconds.
   That is not a guaranteed limit, but long waits are split into segments and `result` is renewed until the total timeout.
   The segment defaults to 240 seconds and changes with `--result-segment-seconds`; renewal recovers from the same offset and never re-executes the command.
+  A long `Terminal` `run`/`result` step inside `batch` gets the same segment renewal and paged-output assembly.
+  The client takes a step whose timeout exceeds one segment out of the server `Batch` and runs it through the segmented path, runs the remaining steps as server `Batch` chunks in the original order, and merges the results under their original indices.
+  A short `Terminal` step inside a chunk is also assembled from its paged segments when its output was cut.
+  Order, `stop_on_error`, and `expect` keep their meaning, and steps after a stopped failure are reported `skipped` without running.
+  In exchange, desktop control is released between parts instead of held across the whole `Batch`, and each part is authorized as its own call.
+  An explicit `Batch` `timeout_seconds` or `max_text_chars_per_call`/`max_total_text_chars` cap is respected as the caller's own bound: the batch then runs as one unchanged server `Batch` request, with no segment renewal or assembly and with the server timeout-kill meaning intact.
+  Send long `Terminal` work through `call-tool` or `parallel` in that case.
   The caller sets the total bound with `timeout_seconds`; there is no infinite wait.
 - Defined behavior (fixed by the 2026-12-18 audit, pinned by `tests/WindowsMcpClient.Tests`):
   unknown commands or options, duplicate options, and options that do not belong to the
@@ -263,6 +270,7 @@ So the following was changed:
   Every sub-call goes through the same authorization, delay, and desktop-control checks as a separate call.
 - **Persistent terminal sessions `Terminal`**: a cmd/PowerShell process stays alive inside the server, so `cd`, environment variables, and long-running programs survive into later calls.
   Sessions open a one-way mirror window by default so the person can watch, and `visible=false` opens no window.
+  A subagent closes its own session when its work ends so no mirror window remains, while the main or user-check session stays open for reuse.
   The mirror title shows the session id, shell, cwd, and owner, and the window closes with the session on `close`, shell exit, and server shutdown.
   Always `list` first and reuse a live session: `open` reuses by default (`reuse=true`), returning the live session with that name, or, unnamed, a live session with the same shell, cwd, owner, and visibility, so sessions and mirror windows do not pile up.
   Parallel agents pass distinct names or `owner` values to keep separate sessions, or `reuse=false` for a guaranteed fresh session.
@@ -285,7 +293,7 @@ So the following was changed:
   One `run`/`result` response is capped by `max_output_chars`, changeable by the caller; when the caller sets none, `[terminal] max_output_chars` (default 50000, editable in the config GUI in units of 10,000 chars) is the default.
   Both settings must be positive multiples of 10000 or they are explicit errors, and both apply from the next terminal-session call without a server restart.
   A truncated response carries `offset`, `next_offset`, `output_end_offset`, and `has_more`; paging `result` with `offset=next_offset` reconstructs the whole output.
-  The client assembles those segments automatically only when the caller set no `max_output_chars`.
+  The client assembles those segments automatically only when the caller set no `max_output_chars`, including for a `Terminal` step inside `batch`.
   An explicit caller cap is respected, never paged past, and `truncated` with the next offset is reported as returned.
   `run` and `result` both read that same clean buffer.
   After a `run` timeout or a lost response, calling `result` with the `command_id` is the primary recovery path.

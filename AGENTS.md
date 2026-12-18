@@ -63,6 +63,9 @@
   Always `list` first and reuse a live session: `open` defaults to `reuse=true`, returning the live session with that name or the same shell/cwd/owner/visibility; keep per-agent separation with distinct names or `owner` values.
   The mirror title shows session id, shell, cwd, and owner, and the window closes with the session.
   Long waits are segmented, because VM background commands were observed killed at about 607 seconds.
+  A long `Terminal` `run`/`result` step inside the client `batch` also gets segment renewal and paged-output assembly, with order preserved.
+  A batch with an explicit `Batch` `timeout_seconds` or `max_text` cap keeps the one-request server `Batch` semantics and is not decomposed.
+  A subagent closes its own session when its work ends so no mirror window remains, while the main or user-check session stays open.
 - `tools/WindowsMcpConfigGui`: the config GUI.
 - `tests/WindowsMcpCs.Tests`: the test runner with no external packages.
 - The user document original is the root `README.ko.md`; `README.md` is the English edition.

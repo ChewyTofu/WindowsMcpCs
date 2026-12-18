@@ -729,6 +729,373 @@ try
         terminalModes.Count(m => m == "run") == 1,
         r.Out + r.Err + $" waitCalls={waitCalls}");
 
+    // ---------- Batch: long Terminal run segmentation/assembly ----------
+    // The stub simulates server Batch chunks and direct Terminal
+    // calls, recording execution order across both.
+    var batchOrder = new List<string>();
+    var batchBehavior = "long-complete";
+    var batchRequests = 0;
+    var batchRunCalls = 0;
+    var batchResultCalls = 0;
+    string? batchInjectedId = null;
+    var batchResultIds = new List<string?>();
+    void ResetBatchStub(string behavior)
+    {
+        batchBehavior = behavior;
+        batchRequests = 0;
+        batchRunCalls = 0;
+        batchResultCalls = 0;
+        batchInjectedId = null;
+        lock (gate) { batchOrder.Clear(); batchResultIds.Clear(); }
+    }
+    handler = async ctx =>
+    {
+        var msg = JsonNode.Parse(bodies[ctx]) as JsonObject;
+        var method = msg?["method"]?.GetValue<string>();
+        var id = msg?["id"]?.GetValue<int>() ?? 0;
+        if (method == "initialize")
+        {
+            await Respond(ctx, 200, RpcResult(id, """{"protocolVersion":"2025-11-25"}"""));
+            return;
+        }
+        if (method == "notifications/initialized")
+        {
+            await Respond(ctx, 202, "");
+            return;
+        }
+        var toolName = msg?["params"]?["name"]?.GetValue<string>() ?? "";
+        var toolArgs = msg?["params"]?["arguments"] as JsonObject
+            ?? new JsonObject();
+        string Result(string structured) =>
+            "{\"content\":[],\"isError\":false,\"structuredContent\":" +
+            structured + "}";
+        if (toolName == "Batch")
+        {
+            Interlocked.Increment(ref batchRequests);
+            var steps = toolArgs["calls"] as JsonArray ?? new JsonArray();
+            var stop = toolArgs["stop_on_error"]?.GetValue<bool>() ?? true;
+            var entries = new JsonArray();
+            var stopped = false;
+            for (var i = 0; i < steps.Count; i++)
+            {
+                var step = steps[i] as JsonObject ?? new JsonObject();
+                var stepName = step["name"]?.GetValue<string>() ?? "";
+                var stepArgs = step["arguments"] as JsonObject
+                    ?? new JsonObject();
+                var marker = stepArgs["marker"]?.GetValue<string>()
+                    ?? stepArgs["mode"]?.GetValue<string>() ?? stepName;
+                if (stopped)
+                {
+                    entries.Add(new JsonObject
+                    {
+                        ["index"] = i, ["tool"] = stepName,
+                        ["status"] = "skipped",
+                        ["reason"] = "not executed: batch stopped",
+                    });
+                    continue;
+                }
+                lock (gate) batchOrder.Add("batch:" + marker);
+                if (marker == "fail")
+                {
+                    entries.Add(new JsonObject
+                    {
+                        ["index"] = i, ["tool"] = stepName,
+                        ["status"] = "error",
+                        ["error"] = new JsonObject
+                        {
+                            ["code"] = "RuntimeError",
+                            ["message"] = "marker fail",
+                        },
+                        ["duration_ms"] = 1,
+                    });
+                    if (stop) stopped = true;
+                    continue;
+                }
+                JsonObject entryResult;
+                if (stepName == "Terminal")
+                {
+                    batchInjectedId =
+                        stepArgs["command_id"]?.GetValue<string>();
+                    entryResult = new JsonObject
+                    {
+                        ["structured"] = JsonNode.Parse(
+                            "{\"completed\":true,\"output\":\"part1-\"," +
+                            "\"offset\":42,\"next_offset\":48," +
+                            "\"output_end_offset\":54,\"has_more\":true," +
+                            "\"truncated\":true,\"output_lost\":false}"),
+                    };
+                }
+                else
+                {
+                    entryResult = new JsonObject
+                    {
+                        ["text"] = marker,
+                    };
+                }
+                entries.Add(new JsonObject
+                {
+                    ["index"] = i, ["tool"] = stepName,
+                    ["status"] = "ok", ["result"] = entryResult,
+                    ["duration_ms"] = 1,
+                });
+            }
+            var payload = new JsonObject
+            {
+                ["results"] = entries,
+                ["stop_on_error"] = stop,
+                ["timeout_seconds"] = null,
+                ["max_text_chars_per_call"] = null,
+                ["max_total_text_chars"] = null,
+                ["include_binary_payloads"] = false,
+                ["timed_out"] = false,
+                ["elapsed_ms"] = 1,
+                ["stopped_at"] = null,
+                ["completed"] = entries.Count(e =>
+                    e?["status"]?.GetValue<string>() == "ok"),
+                ["failed"] = entries.Count(e =>
+                    e?["status"]?.GetValue<string>() == "error"),
+                ["skipped"] = entries.Count(e =>
+                    e?["status"]?.GetValue<string>() == "skipped"),
+            };
+            await Respond(ctx, 200, RpcResult(id, new JsonObject
+            {
+                ["content"] = new JsonArray
+                {
+                    new JsonObject
+                    {
+                        ["type"] = "text",
+                        ["text"] = payload.ToJsonString(),
+                    },
+                },
+                ["structuredContent"] = payload,
+                ["isError"] = false,
+            }.ToJsonString()));
+            return;
+        }
+        // Direct Terminal call.
+        var mode = toolArgs["mode"]?.GetValue<string>() ?? "";
+        lock (gate) batchOrder.Add("terminal:" + mode);
+        switch (mode)
+        {
+            case "list":
+                await Respond(ctx, 200, RpcResult(id,
+                    Result("""{"sessions":[{"session_id":"work","output_offset":42}]}""")));
+                break;
+            case "run":
+                Interlocked.Increment(ref batchRunCalls);
+                if (batchBehavior == "disconnect")
+                {
+                    ctx.Response.Abort();
+                    break;
+                }
+                await Respond(ctx, 200, RpcResult(id,
+                    Result("{\"completed\":false,\"timed_out\":true," +
+                        "\"running\":true,\"output\":\"\"," +
+                        "\"offset\":42,\"next_offset\":42," +
+                        "\"has_more\":false,\"command_id\":\"" +
+                        (toolArgs["command_id"]?.GetValue<string>() ?? "") +
+                        "\"}")));
+                break;
+            case "result":
+                var call = Interlocked.Increment(ref batchResultCalls);
+                var offset = toolArgs["offset"]?.GetValue<int>() ?? -1;
+                lock (gate)
+                    batchResultIds.Add(
+                        toolArgs["command_id"]?.GetValue<string>());
+                if (batchBehavior == "chunk-assembly" ||
+                    batchBehavior == "explicit-cap")
+                {
+                    await Respond(ctx, 200, RpcResult(id,
+                        Result("{\"completed\":true," +
+                            "\"output\":\"part2\",\"offset\":" + offset +
+                            ",\"next_offset\":54," +
+                            "\"output_end_offset\":54," +
+                            "\"has_more\":false,\"truncated\":false," +
+                            "\"output_lost\":false}")));
+                    break;
+                }
+                if (batchBehavior == "timeout-recover")
+                    await Task.Delay(TimeSpan.FromSeconds(
+                        toolArgs["timeout_seconds"]?.GetValue<double>()
+                        ?? 0));
+                var done = batchBehavior switch
+                {
+                    "long-complete" => offset >= 50 || call >= 2,
+                    "timeout-recover" => call >= 3,
+                    _ => true,
+                };
+                var output = batchBehavior switch
+                {
+                    "long-complete" when offset >= 50 => "done",
+                    "long-complete" => "long-",
+                    "timeout-recover" => "recovered-after-timeout",
+                    "disconnect" => "recovered-disconnect",
+                    _ => "extracted-done",
+                };
+                var hasMore = batchBehavior == "long-complete" &&
+                    done && offset < 50;
+                await Respond(ctx, 200, RpcResult(id,
+                    Result("{\"completed\":" +
+                        (done ? "true" : "false") +
+                        ",\"timed_out\":" + (done ? "false" : "true") +
+                        ",\"running\":" + (done ? "false" : "true") +
+                        ",\"output\":\"" + output + "\"" +
+                        ",\"offset\":" + offset +
+                        ",\"next_offset\":" + (hasMore ? 50 : 54) +
+                        ",\"output_end_offset\":54" +
+                        ",\"has_more\":" + (hasMore ? "true" : "false") +
+                        ",\"truncated\":" + (hasMore ? "true" : "false") +
+                        ",\"output_lost\":false}")));
+                break;
+            default:
+                await Respond(ctx, 200, RpcResult(id, Result("{}")));
+                break;
+        }
+    };
+    JsonArray? BatchEntries(string output) =>
+        (JsonNode.Parse(output) as JsonObject)?["structuredContent"]
+            ?["results"] as JsonArray;
+    string BatchStatuses(string output) => string.Join(",",
+        (BatchEntries(output) ?? new JsonArray()).Select(e =>
+            $"{e?["index"]?.GetValue<int>()}:" +
+            $"{e?["status"]?.GetValue<string>()}"));
+    string BatchOrder() { lock (gate) return string.Join(",", batchOrder); }
+
+    // Long run inside batch: segmented renewal, paged assembly of
+    // the completed output, and original order around it.
+    ResetBatchStub("long-complete");
+    var batchLongCalls = WriteFile("batch-long.json",
+        """[{"name":"T","arguments":{"marker":"first"}},{"name":"Terminal","arguments":{"mode":"run","session_id":"work","command":"long","timeout_seconds":10}},{"name":"T","arguments":{"marker":"last"}}]""");
+    r = await RunClient(new[] { "--endpoint", endpoint,
+        "--result-segment-seconds", "1", "batch",
+        "--calls-file", batchLongCalls });
+    Check("batch long terminal run segmented assembled order",
+        r.Exit == 0 && r.Out.Contains("long-done") &&
+        r.Out.Contains("\"client_decomposed\":true") &&
+        BatchStatuses(r.Out) == "0:ok,1:ok,2:ok" &&
+        batchRunCalls == 1 && batchRequests == 2 &&
+        BatchOrder() ==
+            "batch:first,terminal:list,terminal:run," +
+            "terminal:result,terminal:result,terminal:result,batch:last",
+        r.Out + r.Err + " order=" + BatchOrder());
+
+    // Short run inside a chunk: has_more output is assembled by
+    // paging result with the command_id injected before the chunk.
+    ResetBatchStub("chunk-assembly");
+    var batchChunkCalls = WriteFile("batch-chunk.json",
+        """[{"name":"Terminal","arguments":{"mode":"run","session_id":"work","command":"echo","timeout_seconds":30}},{"name":"T","arguments":{"marker":"after"}}]""");
+    r = await RunClient(new[] { "--endpoint", endpoint, "batch",
+        "--calls-file", batchChunkCalls });
+    Check("batch chunk terminal output auto-assembled",
+        r.Exit == 0 && r.Out.Contains("part1-part2") &&
+        r.Out.Contains("\"has_more\":false") &&
+        BatchStatuses(r.Out) == "0:ok,1:ok" &&
+        batchRequests == 1 && batchResultCalls == 1 &&
+        batchInjectedId is { Length: > 0 } &&
+        batchResultIds.Count == 1 &&
+        batchResultIds[0] == batchInjectedId &&
+        BatchOrder() == "batch:run,batch:after,terminal:result",
+        r.Out + r.Err + " order=" + BatchOrder());
+
+    // Explicit max_output_chars inside a chunk: respected, the
+    // truncated segment is reported and never paged past.
+    ResetBatchStub("explicit-cap");
+    var batchCapCalls = WriteFile("batch-cap.json",
+        """[{"name":"Terminal","arguments":{"mode":"run","session_id":"work","command":"echo","timeout_seconds":30,"max_output_chars":6}}]""");
+    r = await RunClient(new[] { "--endpoint", endpoint, "batch",
+        "--calls-file", batchCapCalls });
+    Check("batch explicit max_output_chars respected no paging",
+        r.Exit == 0 && r.Out.Contains("part1-") &&
+        !r.Out.Contains("part2") && batchResultCalls == 0,
+        r.Out + r.Err);
+
+    // Run timeout expires inside batch; the later result step
+    // recovers the completed output without re-running.
+    ResetBatchStub("timeout-recover");
+    var batchTimeoutCalls = WriteFile("batch-timeout.json",
+        """[{"name":"Terminal","arguments":{"mode":"run","session_id":"work","command":"slow","timeout_seconds":2,"command_id":"cmd-timeout-1"}},{"name":"Terminal","arguments":{"mode":"result","session_id":"work","command_id":"cmd-timeout-1","timeout_seconds":10}}]""");
+    r = await RunClient(new[] { "--endpoint", endpoint,
+        "--result-segment-seconds", "1", "batch",
+        "--calls-file", batchTimeoutCalls });
+    Check("batch run timeout then result recovers",
+        r.Exit == 0 && r.Out.Contains("\"timed_out\":true") &&
+        r.Out.Contains("recovered-after-timeout") &&
+        BatchStatuses(r.Out) == "0:ok,1:ok" &&
+        batchRunCalls == 1 &&
+        BatchOrder().StartsWith(
+            "terminal:list,terminal:run,terminal:result"),
+        r.Out + r.Err + " order=" + BatchOrder());
+
+    // Lost run response inside batch: recovered with result, the
+    // command is sent once, and later steps still run in order.
+    ResetBatchStub("disconnect");
+    r = await RunClient(new[] { "--endpoint", endpoint,
+        "--result-segment-seconds", "1", "batch",
+        "--calls-file", batchLongCalls });
+    Check("batch lost run response recovers with result",
+        r.Exit == 0 && r.Out.Contains("recovered-disconnect") &&
+        BatchStatuses(r.Out) == "0:ok,1:ok,2:ok" &&
+        batchRunCalls == 1 &&
+        BatchOrder() ==
+            "batch:first,terminal:list,terminal:run," +
+            "terminal:result,batch:last",
+        r.Out + r.Err + " order=" + BatchOrder());
+
+    // Order and stop_on_error across parts: a failing chunk step
+    // stops the batch and later steps are skipped, not executed.
+    ResetBatchStub("order-stop");
+    var batchStopCalls = WriteFile("batch-stop.json",
+        """[{"name":"Terminal","arguments":{"mode":"run","session_id":"work","command":"long","timeout_seconds":10}},{"name":"T","arguments":{"marker":"fail"}},{"name":"T","arguments":{"marker":"never"}}]""");
+    r = await RunClient(new[] { "--endpoint", endpoint,
+        "--result-segment-seconds", "1", "batch",
+        "--calls-file", batchStopCalls });
+    Check("batch order preserved stop_on_error skips rest",
+        r.Exit == 0 && BatchStatuses(r.Out) == "0:ok,1:error,2:skipped" &&
+        r.Out.Contains("\"stopped_at\":1") &&
+        !BatchOrder().Contains("never") &&
+        BatchOrder().IndexOf("terminal:run", StringComparison.Ordinal) <
+            BatchOrder().IndexOf("batch:fail", StringComparison.Ordinal),
+        r.Out + r.Err + " order=" + BatchOrder());
+
+    // expect on an extracted step: mismatch is an EXPECT_MISMATCH
+    // error entry and stops the batch before later steps.
+    ResetBatchStub("expect-mismatch");
+    var batchExpectCalls = WriteFile("batch-expect.json",
+        """[{"name":"Terminal","arguments":{"mode":"run","session_id":"work","command":"long","timeout_seconds":10},"expect":{"contains":"missing-marker"}},{"name":"T","arguments":{"marker":"never"}}]""");
+    r = await RunClient(new[] { "--endpoint", endpoint,
+        "--result-segment-seconds", "1", "batch",
+        "--calls-file", batchExpectCalls });
+    Check("batch extracted step expect mismatch stops",
+        r.Exit == 0 &&
+        BatchStatuses(r.Out) == "0:error,1:skipped" &&
+        r.Out.Contains("EXPECT_MISMATCH") &&
+        !BatchOrder().Contains("never"),
+        r.Out + r.Err + " order=" + BatchOrder());
+
+    // Explicit Batch timeout_seconds or max_text cap: one server
+    // Batch request unchanged, no client decomposition.
+    ResetBatchStub("opt-out");
+    var batchOptOutCalls = WriteFile("batch-opt-out.json",
+        """{"timeout_seconds":600,"calls":[{"name":"Terminal","arguments":{"mode":"run","session_id":"work","command":"long","timeout_seconds":10}}]}""");
+    r = await RunClient(new[] { "--endpoint", endpoint,
+        "--result-segment-seconds", "1", "batch",
+        "--calls-file", batchOptOutCalls });
+    Check("batch explicit timeout keeps server batch",
+        r.Exit == 0 && batchRequests == 1 && batchRunCalls == 0 &&
+        !r.Out.Contains("client_decomposed") &&
+        BatchOrder() == "batch:run",
+        r.Out + r.Err + " order=" + BatchOrder());
+    ResetBatchStub("opt-out");
+    var batchCapOptOutCalls = WriteFile("batch-cap-opt-out.json",
+        """{"max_total_text_chars":1000,"calls":[{"name":"Terminal","arguments":{"mode":"run","session_id":"work","command":"long","timeout_seconds":10}}]}""");
+    r = await RunClient(new[] { "--endpoint", endpoint,
+        "--result-segment-seconds", "1", "batch",
+        "--calls-file", batchCapOptOutCalls });
+    Check("batch explicit text cap keeps server batch",
+        r.Exit == 0 && batchRequests == 1 && batchRunCalls == 0 &&
+        !r.Out.Contains("client_decomposed"),
+        r.Out + r.Err + " order=" + BatchOrder());
+
     // ---------- file transfer ----------
     var uploadSource = WriteFile("up.bin", "hello-upload");
     string? uploadedBody = null;

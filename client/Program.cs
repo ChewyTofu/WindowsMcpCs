@@ -39,6 +39,14 @@ using System.Threading;
 // segments are assembled into the full output. An explicit
 // max_output_chars is the caller's own cap: it is respected, never
 // paged past, and truncated/next_offset are reported as returned.
+// Batch gets the same treatment: a Terminal run/result step whose
+// timeout exceeds one segment is taken out of the server Batch and
+// run through the segmented path above, the remaining steps run as
+// server Batch chunks in the original order, and short Terminal
+// steps inside a chunk are assembled from their has_more segments
+// after the chunk returns. An explicit Batch timeout_seconds or
+// max_text cap keeps the one-request server Batch semantics
+// (including its timeout kill) and is not decomposed.
 internal static class Program
 {
     private const int DefaultTimeoutSeconds = 300;
@@ -386,14 +394,13 @@ internal static class Program
     // has_more is false. A transport failure on a page retries the
     // same offset (the command is never re-executed). An explicit
     // caller cap is respected by the caller of this helper, which
-    // simply does not invoke assembly in that case.
-    private static async Task<JsonObject> AssemblePagedOutputAsync(
+    // simply does not invoke assembly in that case. Returns the
+    // assembled output, or null when there was nothing to page.
+    private static async Task<string?> AssembleStructuredAsync(
         McpClient client, Options opt, string sessionId,
-        string? commandId, JsonObject result)
+        string? commandId, JsonObject structured)
     {
-        var structured = StructuredOf(result);
-        if (structured is null || !BoolField(structured, "has_more"))
-            return result;
+        if (!BoolField(structured, "has_more")) return null;
         var output = new StringBuilder(
             structured["output"]?.GetValue<string>() ?? "");
         var outputLost = BoolField(structured, "output_lost");
@@ -434,6 +441,19 @@ internal static class Program
             structured["assembled_pages"] =
                 (IntField(structured, "assembled_pages") ?? 1) + 1;
         }
+        return output.ToString();
+    }
+
+    private static async Task<JsonObject> AssemblePagedOutputAsync(
+        McpClient client, Options opt, string sessionId,
+        string? commandId, JsonObject result)
+    {
+        var structured = StructuredOf(result);
+        if (structured is null) return result;
+        var output = await AssembleStructuredAsync(client, opt,
+            sessionId, commandId, structured);
+        if (output is null) return result;
+        var outputLost = BoolField(structured, "output_lost");
         // Mirror the assembled output into the text content block,
         // which carries the same JSON result.
         if (result["content"] is JsonArray content)
@@ -447,7 +467,7 @@ internal static class Program
                         if (JsonNode.Parse(text) is JsonObject parsed &&
                             parsed.ContainsKey("output"))
                         {
-                            parsed["output"] = output.ToString();
+                            parsed["output"] = output;
                             parsed["next_offset"] =
                                 structured["next_offset"]?.DeepClone();
                             parsed["has_more"] = false;
@@ -478,6 +498,10 @@ internal static class Program
     private static async Task<JsonObject> CallToolAsync(McpClient client,
         Options opt, string name, JsonObject arguments)
     {
+        // Batch through call-tool or parallel gets the same client
+        // decomposition as the batch command.
+        if (name == "Batch")
+            return await CallBatchAsync(client, opt, arguments);
         var result = await CallToolCoreAsync(client, opt, name,
             arguments);
         // Explicit caller cap: respected, never paged past.
@@ -648,8 +672,588 @@ internal static class Program
         return null;
     }
 
-    private static async Task<JsonObject> CallBatchAsync(McpClient client,
-        Options opt, JsonObject arguments)
+    // ---- Batch with client segmentation/assembly ----
+    //
+    // The server Batch holds one HTTP request for the whole batch, so
+    // a long Terminal run inside it could neither renew its wait in
+    // segments nor assemble paged output. The client therefore plans
+    // the batch into parts that run strictly in the original order:
+    // a Terminal run/result step whose timeout exceeds one segment
+    // runs on its own through CallToolAsync (segment renewal,
+    // assembly, lost-response recovery), and the steps between such
+    // steps run as server Batch chunks whose known wait bound fits
+    // one segment. Short Terminal steps stay in their chunk; the
+    // client injects a command_id before the chunk runs and, when
+    // the returned step result has has_more and the caller set no
+    // max_output_chars, pages the rest with result queries and
+    // assembles it into that step's result. Results are merged back
+    // under their original indices with the server Batch result
+    // shape (results/stop_on_error/timed_out/stopped_at/completed/
+    // failed/skipped), stop_on_error and expect keep their meaning,
+    // and steps after a stopped failure are reported skipped.
+    // Decomposition changes two server Batch properties, by design:
+    // desktop control is released between parts instead of held
+    // across the whole batch, and each part is authorized as its
+    // own call (the same per-step rules apply). An explicit Batch
+    // timeout_seconds or max_text cap is the caller's own bound:
+    // such a batch is sent as one server Batch request unchanged,
+    // keeping the server timeout kill and text-cap semantics, and
+    // long Terminal work then belongs in call-tool or parallel.
+
+    private sealed record BatchPart(List<int> Indices, bool Extracted);
+
+    private static string? StringArg(JsonObject args, string name) =>
+        args[name] is JsonValue v && v.TryGetValue<string>(out var s)
+            ? s : null;
+
+    // Known wait bound of one step, for chunk sizing only. Tools
+    // without a caller bound count as zero; their duration is
+    // whatever the tool takes, as in a plain server Batch.
+    private static double StepBoundSeconds(string name, JsonObject args)
+    {
+        if (IsTerminalResultCall(name, args, out _, out var timeout))
+            return StringArg(args, "session_id") is { Length: > 0 }
+                ? Math.Max(0, timeout) : 0;
+        return name switch
+        {
+            "PowerShell" => Math.Max(0,
+                NumberArg(args, "timeout") ?? 30),
+            "Wait" => Math.Max(0, NumberArg(args, "duration") ?? 0),
+            _ => 0,
+        };
+    }
+
+    private static bool TryPlanBatch(Options opt, JsonObject arguments,
+        out List<BatchPart> parts, out bool stopOnError,
+        out bool includeBinary)
+    {
+        parts = new List<BatchPart>();
+        stopOnError = true;
+        includeBinary = false;
+        foreach (var key in arguments.Select(kv => kv.Key))
+            if (key is not ("calls" or "stop_on_error" or
+                    "timeout_seconds" or "max_text_chars_per_call" or
+                    "max_total_text_chars" or
+                    "include_binary_payloads"))
+                return false;
+        // Explicit caller bounds keep one-request server semantics.
+        if (arguments["timeout_seconds"] is not null ||
+            arguments["max_text_chars_per_call"] is not null ||
+            arguments["max_total_text_chars"] is not null)
+            return false;
+        if (arguments["stop_on_error"] is { } stopNode)
+        {
+            if (stopNode is JsonValue sv &&
+                sv.TryGetValue<bool>(out var stop))
+                stopOnError = stop;
+            else return false;
+        }
+        if (arguments["include_binary_payloads"] is { } binaryNode)
+        {
+            if (binaryNode is JsonValue bv &&
+                bv.TryGetValue<bool>(out var binary))
+                includeBinary = binary;
+            else return false;
+        }
+        if (arguments["calls"] is not JsonArray calls ||
+            calls.Count == 0 || calls.Count > 50)
+            return false;
+        var planned = new List<BatchPart>();
+        var chunk = new List<int>();
+        var chunkBound = 0.0;
+        void Flush()
+        {
+            if (chunk.Count == 0) return;
+            planned.Add(new BatchPart(new List<int>(chunk), false));
+            chunk.Clear();
+            chunkBound = 0;
+        }
+        for (var index = 0; index < calls.Count; index++)
+        {
+            if (calls[index] is not JsonObject step) return false;
+            foreach (var key in step.Select(kv => kv.Key))
+                if (key is not ("name" or "arguments" or "expect"))
+                    return false;
+            var name = StringArg(step, "name");
+            if (string.IsNullOrEmpty(name) || name == "Batch")
+                return false;
+            var args = step["arguments"] switch
+            {
+                null => new JsonObject(),
+                JsonObject obj => obj,
+                _ => null,
+            };
+            if (args is null) return false;
+            if (IsTerminalResultCall(name, args, out _, out var timeout) &&
+                StringArg(args, "session_id") is { Length: > 0 } &&
+                timeout > opt.ResultSegmentSeconds)
+            {
+                Flush();
+                planned.Add(new BatchPart(
+                    new List<int> { index }, true));
+                continue;
+            }
+            var bound = StepBoundSeconds(name, args);
+            if (chunk.Count > 0 &&
+                chunkBound + bound > opt.ResultSegmentSeconds)
+                Flush();
+            chunk.Add(index);
+            chunkBound += bound;
+        }
+        Flush();
+        parts = planned;
+        return parts.Count > 0;
+    }
+
+    private static string BatchErrorCode(Exception ex)
+    {
+        try
+        {
+            if (JsonNode.Parse(ex.Message) is JsonObject parsed &&
+                StringArg(parsed, "code") is { Length: > 0 } code)
+                return code;
+        }
+        catch { /* not JSON */ }
+        return ex switch
+        {
+            ArgumentException => "ValueError",
+            InvalidOperationException => "RuntimeError",
+            _ => ex.GetType().Name,
+        };
+    }
+
+    private static JsonObject BatchErrorEntry(int index, string? tool,
+        string code, string message, long durationMs) => new()
+    {
+        ["index"] = index,
+        ["tool"] = tool,
+        ["status"] = "error",
+        ["error"] = new JsonObject
+        {
+            ["code"] = code,
+            ["message"] = message,
+        },
+        ["duration_ms"] = durationMs,
+    };
+
+    private static (bool Found, JsonNode? Value) LookupBatchPath(
+        JsonNode? data, string path)
+    {
+        var current = data;
+        foreach (var segment in path.Split('.'))
+        {
+            if (current is JsonObject obj &&
+                obj.TryGetPropertyValue(segment, out var next))
+                current = next;
+            else if (current is JsonArray arr &&
+                     int.TryParse(segment, out var index) &&
+                     segment.All(char.IsDigit))
+            {
+                if (index >= arr.Count) return (false, null);
+                current = arr[index];
+            }
+            else return (false, null);
+        }
+        return (true, current);
+    }
+
+    // Client mirror of the server Batch expect check, for a step
+    // extracted from the batch. The serialized form is compact JSON
+    // here where the server renders Python-style JSON, so a contains
+    // check that depends on exact spacing can differ; field checks
+    // and plain substring checks behave the same.
+    private static string? CheckBatchExpect(JsonNode? expect,
+        JsonObject result)
+    {
+        if (expect is null) return null;
+        JsonNode? data = StructuredOf(result);
+        if (data is JsonObject obj && obj.Count == 1 &&
+            obj.TryGetPropertyValue("result", out var inner))
+            data = inner;
+        if (data is null)
+        {
+            var texts = new List<string>();
+            if (result["content"] is JsonArray content)
+                foreach (var block in content)
+                    if (block?["text"] is JsonValue tv &&
+                        tv.TryGetValue<string>(out var text))
+                        texts.Add(text);
+            if (texts.Count == 1)
+            {
+                try { data = JsonNode.Parse(texts[0]); }
+                catch { data = JsonValue.Create(texts[0]); }
+            }
+            else data = JsonValue.Create(string.Join("\n", texts));
+        }
+        var serialized = data is JsonValue dv &&
+                         dv.TryGetValue<string>(out var dataText)
+            ? dataText : data?.ToJsonString() ?? "null";
+        string? contains = null;
+        JsonObject? fields = null;
+        if (expect is JsonValue ev &&
+            ev.TryGetValue<string>(out var expectText))
+            contains = expectText;
+        else if (expect is JsonObject expectObj)
+        {
+            if (expectObj.ContainsKey("contains") ||
+                expectObj.ContainsKey("fields"))
+            {
+                if (expectObj.TryGetPropertyValue("contains", out var c) &&
+                    c is not null)
+                {
+                    if (c is JsonValue cv &&
+                        cv.TryGetValue<string>(out var containsText))
+                        contains = containsText;
+                    else return "expect.contains must be a string";
+                }
+                if (expectObj.TryGetPropertyValue("fields", out var f) &&
+                    f is not null)
+                {
+                    if (f is JsonObject fieldsObj) fields = fieldsObj;
+                    else
+                        return "expect.fields must be an object of " +
+                               "path -> expected value";
+                }
+            }
+            else fields = expectObj;
+        }
+        else return "expect must be a string or an object";
+        if (contains is not null &&
+            !serialized.Contains(contains, StringComparison.Ordinal))
+        {
+            var excerpt = serialized.Length <= 500
+                ? serialized : serialized[..500] + "…";
+            return $"expected result to contain '{contains}'; " +
+                   $"got: {excerpt}";
+        }
+        if (fields is not null)
+            foreach (var (path, expected) in fields)
+            {
+                var (found, actual) = LookupBatchPath(data, path);
+                if (!found)
+                    return $"expected field '{path}' to be " +
+                           $"{expected?.ToJsonString() ?? "null"}; " +
+                           "field is missing";
+                var equal = JsonNode.DeepEquals(actual, expected) ||
+                    (actual is JsonValue av && expected is JsonValue ev2 &&
+                     !av.TryGetValue<bool>(out _) &&
+                     !ev2.TryGetValue<bool>(out _) &&
+                     av.TryGetValue<double>(out var ad) &&
+                     ev2.TryGetValue<double>(out var ed) && ad == ed);
+                if (!equal)
+                    return $"expected field '{path}' to be " +
+                           $"{expected?.ToJsonString() ?? "null"}; " +
+                           $"got {actual?.ToJsonString() ?? "null"}";
+            }
+        return null;
+    }
+
+    private static async Task<JsonObject> RunExtractedBatchStepAsync(
+        McpClient client, Options opt, int index, JsonObject step)
+    {
+        var name = StringArg(step, "name")!;
+        var args = step["arguments"] is JsonObject obj
+            ? (JsonObject)obj.DeepClone() : new JsonObject();
+        var started = DateTimeOffset.UtcNow;
+        long Elapsed() => (long)(DateTimeOffset.UtcNow - started)
+            .TotalMilliseconds;
+        JsonObject result;
+        try
+        {
+            result = await CallToolAsync(client, opt, name, args);
+        }
+        catch (Exception ex)
+        {
+            return BatchErrorEntry(index, name, BatchErrorCode(ex),
+                ex.Message, Elapsed());
+        }
+        if (IsError(result))
+        {
+            var texts = new List<string>();
+            if (result["content"] is JsonArray content)
+                foreach (var block in content)
+                    if (block?["text"] is JsonValue tv &&
+                        tv.TryGetValue<string>(out var text))
+                        texts.Add(text);
+            var message = string.Join("\n", texts);
+            return BatchErrorEntry(index, name, "RuntimeError",
+                message.Length > 0
+                    ? message : $"{name} returned an error result",
+                Elapsed());
+        }
+        var payload = new JsonObject();
+        if (StructuredOf(result) is { } structured)
+            payload["structured"] = structured.DeepClone();
+        else
+        {
+            var texts = new List<string>();
+            if (result["content"] is JsonArray content)
+                foreach (var block in content)
+                    if (block?["text"] is JsonValue tv &&
+                        tv.TryGetValue<string>(out var text))
+                        texts.Add(text);
+            payload["text"] = string.Join("\n", texts);
+        }
+        var mismatch = CheckBatchExpect(step["expect"], result);
+        var entry = new JsonObject
+        {
+            ["index"] = index,
+            ["tool"] = name,
+            ["status"] = mismatch is null ? "ok" : "error",
+        };
+        if (mismatch is not null)
+            entry["error"] = new JsonObject
+            {
+                ["code"] = "EXPECT_MISMATCH",
+                ["message"] = mismatch,
+            };
+        entry["result"] = payload;
+        entry["duration_ms"] = Elapsed();
+        return entry;
+    }
+
+    // Assemble one chunk step's paged Terminal output in place.
+    // Returns true when output was assembled. A paging failure turns
+    // the step into an error entry that keeps its result payload;
+    // the command itself already ran and is never re-executed.
+    private static async Task<bool> AssembleBatchEntryAsync(
+        McpClient client, Options opt, JsonObject step,
+        JsonObject entry)
+    {
+        if (StringArg(entry, "status") != "ok") return false;
+        var name = StringArg(step, "name") ?? "";
+        var args = step["arguments"] as JsonObject ?? new JsonObject();
+        if (!IsTerminalResultCall(name, args, out _, out var timeout) ||
+            timeout == 0 || args["max_output_chars"] is not null)
+            return false;
+        var sessionId = StringArg(args, "session_id");
+        if (string.IsNullOrEmpty(sessionId)) return false;
+        if (entry["result"] is not JsonObject payload ||
+            payload["structured"] is not JsonObject structured ||
+            !BoolField(structured, "has_more"))
+            return false;
+        var commandId = StringArg(args, "command_id") is
+                { Length: > 0 } given
+            ? given : StringArg(structured, "command_id");
+        try
+        {
+            return await AssembleStructuredAsync(client, opt,
+                sessionId, commandId, structured) is not null;
+        }
+        catch (Exception ex)
+        {
+            entry["status"] = "error";
+            entry["error"] = new JsonObject
+            {
+                ["code"] = "ASSEMBLY_FAILED",
+                ["message"] =
+                    $"Terminal output assembly failed ({ex.Message}); " +
+                    "the step result is kept as returned and the " +
+                    $"command was not re-executed; page the rest " +
+                    $"with Terminal result session_id='{sessionId}'" +
+                    (commandId is null
+                        ? "" : $" command_id='{commandId}'") +
+                    " from the result next_offset",
+            };
+            return false;
+        }
+    }
+
+    private static async Task<JsonObject> CallBatchAsync(
+        McpClient client, Options opt, JsonObject arguments)
+    {
+        if (!TryPlanBatch(opt, arguments, out var parts,
+                out var stopOnError, out var includeBinary))
+            return await CallBatchServerAsync(client, opt, arguments);
+        var calls = (JsonArray)arguments["calls"]!;
+        var entries = new JsonObject?[calls.Count];
+        int? stoppedAt = null;
+        var batchStarted = DateTimeOffset.UtcNow;
+        JsonObject? singleChunkResult = null;
+        var singleChunkAssembled = false;
+        foreach (var part in parts)
+        {
+            if (stoppedAt is not null) break;
+            if (part.Extracted)
+            {
+                var index = part.Indices[0];
+                var entry = await RunExtractedBatchStepAsync(client,
+                    opt, index, (JsonObject)calls[index]!);
+                entries[index] = entry;
+                if (stopOnError &&
+                    StringArg(entry, "status") == "error")
+                    stoppedAt = index;
+                continue;
+            }
+            var subCalls = new JsonArray();
+            var recoveryIds = new List<string>();
+            var chunkBound = 0.0;
+            foreach (var index in part.Indices)
+            {
+                var step = (JsonObject)calls[index]!.DeepClone();
+                var name = StringArg(step, "name") ?? "";
+                var args = step["arguments"] as JsonObject;
+                if (args is not null)
+                {
+                    chunkBound += StepBoundSeconds(name, args);
+                    // Inject the command identity before the chunk
+                    // runs so paged output can be assembled and a
+                    // lost chunk response can be recovered by id.
+                    if (IsTerminalResultCall(name, args, out var mode,
+                            out _) && mode == "run" &&
+                        StringArg(args, "session_id") is
+                            { Length: > 0 } sessionId &&
+                        StringArg(args, "command_id") is not
+                            { Length: > 0 })
+                    {
+                        var commandId = Guid.NewGuid().ToString("N");
+                        args["command_id"] = commandId;
+                        recoveryIds.Add(
+                            $"session_id='{sessionId}' " +
+                            $"command_id='{commandId}'");
+                    }
+                }
+                subCalls.Add(step);
+            }
+            var subArguments = new JsonObject
+            {
+                ["calls"] = subCalls,
+                ["stop_on_error"] = stopOnError,
+                ["include_binary_payloads"] = includeBinary,
+            };
+            var httpTimeout = chunkBound > 0
+                ? HttpTimeoutFor(opt, chunkBound, "Batch")
+                : opt.TimeoutSeconds;
+            JsonObject chunkResult;
+            try
+            {
+                chunkResult = await client.SendAsync("tools/call",
+                    new JsonObject
+                    {
+                        ["name"] = "Batch",
+                        ["arguments"] = subArguments,
+                    },
+                    timeoutSeconds: httpTimeout);
+            }
+            catch (McpClient.TransportException ex)
+                when (recoveryIds.Count > 0)
+            {
+                Console.Error.WriteLine(
+                    $"warning: Batch chunk response lost " +
+                    $"({ex.Message}); Terminal steps in the chunk " +
+                    "were not re-sent; recover them with Terminal " +
+                    "result " + string.Join(", ", recoveryIds));
+                throw;
+            }
+            var chunkStructured = StructuredOf(chunkResult);
+            if (chunkStructured?["results"] is not JsonArray
+                    chunkEntries)
+            {
+                // A whole-Batch validation error from the server:
+                // with one part, return it exactly as sent.
+                if (parts.Count == 1) return chunkResult;
+                var first = part.Indices[0];
+                var texts = new List<string>();
+                if (chunkResult["content"] is JsonArray content)
+                    foreach (var block in content)
+                        if (block?["text"] is JsonValue tv &&
+                            tv.TryGetValue<string>(out var text))
+                            texts.Add(text);
+                entries[first] = BatchErrorEntry(first,
+                    StringArg((JsonObject)calls[first]!, "name"),
+                    "RuntimeError",
+                    string.Join("\n", texts) is { Length: > 0 } msg
+                        ? msg : "Batch chunk returned no results",
+                    0);
+                if (stopOnError) stoppedAt = first;
+                continue;
+            }
+            if (parts.Count == 1) singleChunkResult = chunkResult;
+            for (var i = 0; i < part.Indices.Count &&
+                     i < chunkEntries.Count; i++)
+            {
+                var index = part.Indices[i];
+                if (chunkEntries[i] is not JsonObject entry) continue;
+                entry["index"] = index;
+                entries[index] = entry;
+                var assembled = await AssembleBatchEntryAsync(client,
+                    opt, (JsonObject)subCalls[i]!, entry);
+                if (assembled) singleChunkAssembled = true;
+                if (stopOnError && stoppedAt is null &&
+                    StringArg(entry, "status") == "error")
+                    stoppedAt = index;
+            }
+        }
+        for (var index = 0; index < calls.Count; index++)
+            entries[index] ??= new JsonObject
+            {
+                ["index"] = index,
+                ["tool"] = StringArg((JsonObject)calls[index]!, "name"),
+                ["status"] = "skipped",
+                ["reason"] =
+                    $"not executed: batch stopped at index {stoppedAt}",
+            };
+        if (singleChunkResult is not null)
+        {
+            // One server Batch chunk: return its result as sent,
+            // with assembled step output mirrored into the text
+            // content block when assembly changed it.
+            if (singleChunkAssembled &&
+                StructuredOf(singleChunkResult) is { } structured &&
+                singleChunkResult["content"] is JsonArray content)
+                foreach (var block in content)
+                    if (block is JsonObject blockObj &&
+                        blockObj["text"] is JsonValue)
+                    {
+                        blockObj["text"] = structured.ToJsonString();
+                        break;
+                    }
+            return singleChunkResult;
+        }
+        // Chunk entries still belong to their chunk result tree;
+        // clone them into the merged payload.
+        var results = new JsonArray(entries
+            .Select(e => e!.DeepClone()).ToArray());
+        var completed = entries.Count(e =>
+            StringArg(e!, "status") == "ok");
+        var failed = entries.Count(e =>
+            StringArg(e!, "status") == "error");
+        var skipped = entries.Count(e =>
+            StringArg(e!, "status") == "skipped");
+        var payload = new JsonObject
+        {
+            ["results"] = results,
+            ["stop_on_error"] = stopOnError,
+            ["timeout_seconds"] = null,
+            ["max_text_chars_per_call"] = null,
+            ["max_total_text_chars"] = null,
+            ["include_binary_payloads"] = includeBinary,
+            ["timed_out"] = false,
+            ["elapsed_ms"] = (long)(DateTimeOffset.UtcNow -
+                batchStarted).TotalMilliseconds,
+            ["stopped_at"] = stoppedAt,
+            ["completed"] = completed,
+            ["failed"] = failed,
+            ["skipped"] = skipped,
+            ["client_decomposed"] = true,
+        };
+        return new JsonObject
+        {
+            ["content"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["type"] = "text",
+                    ["text"] = payload.ToJsonString(),
+                },
+            },
+            ["structuredContent"] = payload,
+            ["isError"] = false,
+        };
+    }
+
+    private static async Task<JsonObject> CallBatchServerAsync(
+        McpClient client, Options opt, JsonObject arguments)
     {
         // Sequential steps: the HTTP limit must cover the whole Batch.
         // An explicit Batch timeout_seconds bounds it; otherwise the
@@ -706,7 +1310,9 @@ internal static class Program
           --overwrite-result        allow --result-file to replace an existing file
           --result-segment-seconds <n> one HTTP Terminal result segment (default 240);
                                     long waits renew result from the same offset until
-                                    the total timeout, never re-executing the command
+                                    the total timeout, never re-executing the command;
+                                    applies to call-tool, parallel, and long Terminal
+                                    run/result steps inside batch
           --config <file>           JSON config (default ~/.windows-mcp/client.json when present):
                                     {"endpoint": "...", "token": "...", "tokenEnv": "...", "timeoutSeconds": 300,
                                     "credentialSource": "config", "museConnectorName": "...",
@@ -714,7 +1320,11 @@ internal static class Program
         Commands:
           list-tools
           call-tool --name <tool> --arguments-file <json>
-          batch --calls-file <json>            server Batch tool, sequential; file is a calls array or Batch arguments object
+          batch --calls-file <json>            sequential Batch, order preserved; file is a calls array or
+                                    Batch arguments object; long Terminal run/result steps are
+                                    segmented and paged output assembled by the client, unless
+                                    Batch timeout_seconds or a max_text cap is set (then one
+                                    server Batch request runs unchanged)
           parallel --calls-file <json>         independent calls [{name, arguments}] run concurrently
                                     in this one process; results keep submission order
           upload --local-path <file> --remote-path <path> [--overwrite]

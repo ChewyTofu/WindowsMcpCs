@@ -62,6 +62,9 @@
   mirror 창 제목에는 세션 ID·셸·cwd·소유자가 표시되고, 창은 세션 종료와 함께 닫힙니다.
   긴 대기는 구간 갱신으로 나눕니다.
   VM 백그라운드 명령이 약 607초에 종료된 관측 때문입니다.
+  클라이언트 `batch` 안의 긴 `Terminal` `run`/`result` 단계도 구간 갱신과 잘린 출력 자동 조립을 받으며, 순서는 유지됩니다.
+  `Batch` `timeout_seconds`나 `max_text` 상한을 명시한 배치는 서버 `Batch` 한 요청 의미를 유지하고 분해하지 않습니다.
+  서브에이전트는 작업이 끝나면 자기 세션을 닫아 mirror 창이 남지 않게 하고, 메인·사용자 확인용 세션은 유지합니다.
 - `tools/WindowsMcpConfigGui`: config GUI입니다.
 - `tests/WindowsMcpCs.Tests`: 외부 패키지 없는 테스트 러너입니다.
 - 사용자 문서는 루트 `README.ko.md`가 원본이고 `README.md`가 영어판입니다.
