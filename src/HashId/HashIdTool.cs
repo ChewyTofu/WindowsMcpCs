@@ -6,8 +6,7 @@
 // markdown with no hashes is rendered (output) from that JSON.
 // String replacement (define) inside title/body is written
 // "[[h:a1b2c3]]" -- the h: prefix keeps it apart from the common
-// wiki-link "[[...]]" notation. The legacy forms "## Title [a1b2c3]"
-// and "[[a1b2c3]]" are accepted as input only and never produced.
+// wiki-link "[[...]]" notation.
 // An ID is a stable random 6-character lowercase hex string assigned
 // once; it is not a content hash, so editing text never changes it.
 //
@@ -31,7 +30,7 @@ public sealed class HashIdException(string message) : Exception(message);
 
 internal sealed record SectionItem(string Id, string Repository, string Document,
     string Title, int Line, int Lines, int Characters, string Body,
-    string Format = "markdown");
+    string Format = "json");
 
 internal sealed record JsonSection(string Id, int Level, string Title, string Body);
 
@@ -47,10 +46,8 @@ public static partial class HashIdTool
     };
 
     [GeneratedRegex("^[0-9a-f]{6}$")] private static partial Regex IdRe();
-    [GeneratedRegex(@"^(#{1,6})\s+(.*?)\s*\[([0-9a-f]{6})\]\s*$")] private static partial Regex HeadingRe();
     [GeneratedRegex(@"^(#{1,6})\s+(.*\S)\s*$")] private static partial Regex HeadingAnyRe();
     [GeneratedRegex(@"\[\[h:([0-9a-f]{6})\]\]")] private static partial Regex RefRe();
-    [GeneratedRegex(@"\[\[([0-9a-f]{6})\]\]")] private static partial Regex LegacyRefRe();
 
     public static int Run(string[] args)
     {
@@ -208,31 +205,6 @@ public static partial class HashIdTool
                 .Any(part => SkipDirs.Contains(part)))
             .OrderBy(p => p, StringComparer.Ordinal);
 
-    private static IEnumerable<(string Id, string Title, int Line, string Body)> SectionsOf(string text)
-    {
-        var lines = SplitLinesKeepEnds(text);
-        var heads = new List<(int Index, int Level)>();
-        var inFence = false;
-        for (var i = 0; i < lines.Count; i++)
-        {
-            if (lines[i].TrimStart().StartsWith("```")) { inFence = !inFence; continue; }
-            if (inFence) continue;
-            var m = HeadingAnyRe().Match(lines[i].TrimEnd('\n', '\r'));
-            if (m.Success) heads.Add((i, m.Groups[1].Value.Length));
-        }
-        for (var idx = 0; idx < heads.Count; idx++)
-        {
-            var (i, level) = heads[idx];
-            var m = HeadingRe().Match(lines[i].TrimEnd('\n', '\r'));
-            if (!m.Success) continue;
-            var end = lines.Count;
-            for (var j = idx + 1; j < heads.Count; j++)
-                if (heads[j].Level <= level) { end = heads[j].Index; break; }
-            yield return (m.Groups[3].Value, m.Groups[2].Value, i + 1,
-                string.Concat(lines.Skip(i).Take(end - i)));
-        }
-    }
-
     private static List<string> SplitLinesKeepEnds(string text)
     {
         var lines = new List<string>();
@@ -282,23 +254,7 @@ public static partial class HashIdTool
                 {
                     foreach (Match m in RefRe().Matches(text))
                         problems.Add($"user document carries hash [[h:{m.Groups[1].Value}]]: {repo}/{rel}");
-                    foreach (Match m in LegacyRefRe().Matches(text))
-                        problems.Add($"user document carries hash [[{m.Groups[1].Value}]]: {repo}/{rel}");
-                    foreach (var (sid, _, _, _) in SectionsOf(text))
-                        problems.Add($"user document carries hash [{sid}]: {repo}/{rel}");
                     continue;
-                }
-                foreach (var (sid, title, line, body) in SectionsOf(text))
-                {
-                    var where = $"{repo}/{rel}:{line}";
-                    var pair = Regex.Replace(rel, @"\.ko\.md$|\.md$", "");
-                    var key = $"{repo}/{pair}";
-                    if (seen.TryGetValue(sid, out var prev) && prev != key)
-                        problems.Add($"duplicate id [{sid}]: {prev} and {where}");
-                    seen.TryAdd(sid, key);
-                    found[(repo, aud)].Add(new SectionItem(sid, repo, rel, title, line,
-                        body.Count(c => c == '\n') + (body.EndsWith('\n') ? 0 : 1),
-                        body.Length, body));
                 }
             }
             foreach (var path in IterHashJson(repoRoot))
@@ -431,9 +387,6 @@ public static partial class HashIdTool
                 foreach (Match m in RefRe().Matches(text))
                     if (!known.Contains(m.Groups[1].Value))
                         problems.Add($"unknown reference [[h:{m.Groups[1].Value}]]: {repo}/{rel}");
-                foreach (Match m in LegacyRefRe().Matches(text))
-                    if (!known.Contains(m.Groups[1].Value))
-                        problems.Add($"unknown reference [[{m.Groups[1].Value}]]: {repo}/{rel}");
             }
         }
         var expected = BuildRegistries(root, repos, scan.Found);
@@ -460,24 +413,12 @@ public static partial class HashIdTool
             {
                 var doc = define[secNode!["document"]!.GetValue<string>()]!.GetValue<string>();
                 var defines = DefineMap(root, repos);
-                if (secNode["format"]?.GetValue<string>() == "json")
-                {
-                    var jsonDoc = LoadJsonDocument(Path.Combine(repos[repo], doc));
-                    var sec = jsonDoc.Sections.FirstOrDefault(x => x.Id == id)
-                        ?? throw new HashIdException($"section [{id}] not in {repo}/{doc} (run update)");
-                    var rendered = RenderSection(sec, defines);
-                    Console.Out.Write(rendered.EndsWith('\n') ? rendered : rendered + "\n");
-                    return 0;
-                }
-                var text = File.ReadAllText(Path.Combine(repos[repo], doc), Encoding.UTF8);
-                foreach (var (sid, _, _, body) in SectionsOf(text))
-                    if (sid == id)
-                    {
-                        var clean = ExpandRefs(body, defines);
-                        Console.Out.Write(clean.EndsWith('\n') ? clean : clean + "\n");
-                        return 0;
-                    }
-                throw new HashIdException($"section [{id}] not in {repo}/{doc} (run update)");
+                var jsonDoc = LoadJsonDocument(Path.Combine(repos[repo], doc));
+                var sec = jsonDoc.Sections.FirstOrDefault(x => x.Id == id)
+                    ?? throw new HashIdException($"section [{id}] not in {repo}/{doc} (run update)");
+                var rendered = RenderSection(sec, defines);
+                Console.Out.Write(rendered.EndsWith('\n') ? rendered : rendered + "\n");
+                return 0;
             }
             if (define.TryGetPropertyValue(id, out var value))
             {
@@ -566,7 +507,7 @@ public static partial class HashIdTool
                 return v;
             throw new HashIdException($"unknown reference [[h:{m.Groups[1].Value}]]");
         }
-        return LegacyRefRe().Replace(RefRe().Replace(text, Replace), Replace);
+        return RefRe().Replace(text, Replace);
     }
 
     private static string RenderSection(JsonSection sec,
@@ -646,7 +587,7 @@ public static partial class HashIdTool
         }) + "\n", new UTF8Encoding(false));
     }
 
-    private static List<(int Level, string Title, string? LegacyId, string Body)>
+    private static List<(int Level, string Title, string Body)>
         SplitMarkdown(string text)
     {
         var lines = SplitLinesKeepEnds(text);
@@ -658,28 +599,26 @@ public static partial class HashIdTool
             if (inFence) continue;
             if (HeadingAnyRe().IsMatch(lines[i].TrimEnd('\n', '\r'))) heads.Add(i);
         }
-        var result = new List<(int, string, string?, string)>();
+        var result = new List<(int, string, string)>();
         var first = heads.Count > 0 ? heads[0] : lines.Count;
         if (first > 0)
-            result.Add((0, "", null, string.Concat(lines.Take(first))));
+            result.Add((0, "", string.Concat(lines.Take(first))));
         for (var h = 0; h < heads.Count; h++)
         {
             var i = heads[h];
             var end = h + 1 < heads.Count ? heads[h + 1] : lines.Count;
             var trimmed = lines[i].TrimEnd('\n', '\r');
-            var legacy = HeadingRe().Match(trimmed);
             var any = HeadingAnyRe().Match(trimmed);
             result.Add((any.Groups[1].Value.Length,
-                legacy.Success ? legacy.Groups[2].Value : any.Groups[2].Value,
-                legacy.Success ? legacy.Groups[3].Value : null,
+                any.Groups[2].Value,
                 string.Concat(lines.Skip(i + 1).Take(end - i - 1))));
         }
-        if (result.Count == 0) result.Add((0, "", null, text));
+        if (result.Count == 0) result.Add((0, "", text));
         return result;
     }
 
-    // convert: markdown -> JSON original, reusing legacy heading ids,
-    // ids from --pair <json> by section position (ko/en same hash), or
+    // convert: markdown -> JSON original, reusing ids from
+    // --pair <json> by section position (ko/en same hash), or
     // ids already in the output JSON by position. assign: same output
     // but every section gets a fresh id. --substitute also replaces
     // define strings in title/body with [[h:id]].
@@ -707,7 +646,7 @@ public static partial class HashIdTool
             ? DefineMap(root, repos) : null;
         string Prepare(string value)
         {
-            var outValue = LegacyRefRe().Replace(value, m => $"[[h:{m.Groups[1].Value}]]");
+            var outValue = value;
             if (defines != null)
                 foreach (var (did, defined) in
                          defines.OrderByDescending(kv => kv.Value.Length))
@@ -719,10 +658,9 @@ public static partial class HashIdTool
         var sections = new List<JsonSection>();
         for (var i = 0; i < parts.Count; i++)
         {
-            var (level, title, legacyId, body) = parts[i];
+            var (level, title, body) = parts[i];
             string id;
-            if (!freshIds && legacyId != null) id = legacyId;
-            else if (!freshIds && i < reuse.Count && reuse[i] != null) id = reuse[i]!;
+            if (!freshIds && i < reuse.Count && reuse[i] != null) id = reuse[i]!;
             else { id = NewId(taken); }
             if (sections.Any(s => s.Id == id))
                 throw new HashIdException($"duplicate id [{id}] in {mdFile}");
@@ -745,8 +683,7 @@ public static partial class HashIdTool
         catch (HashIdException)
         {
             // Rendering without a registry is fine when nothing is referenced.
-            if (doc.Sections.Any(s => RefRe().IsMatch(s.Title + s.Body) ||
-                                      LegacyRefRe().IsMatch(s.Title + s.Body)))
+            if (doc.Sections.Any(s => RefRe().IsMatch(s.Title + s.Body)))
                 throw;
         }
         Console.Out.Write(RenderDocument(doc, defines));

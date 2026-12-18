@@ -50,7 +50,7 @@ public static class HashIdTests
                 ["--registry-root", registry, .. rest];
 
             var md = "# Title\n\nintro line\n\n## First\n\nbody one\n\n" +
-                     "```\n## not a heading\n```\n\n## Second [abc123]\n\nbody two\n";
+                     "```\n## not a heading\n```\n\n## Second\n\nbody two\n";
             var koMd = Path.Combine(repo, "doc.ko.md");
             var koJson = Path.Combine(repo, "doc.ko.hash.json");
             File.WriteAllText(koMd, md, new UTF8Encoding(false));
@@ -63,12 +63,11 @@ public static class HashIdTests
             Check("json order and sections",
                 doc["format"]!.GetValue<string>() == "hash-document/1" &&
                 order.Count == 3 &&
-                doc["sections"]!.AsObject().Count == 3 &&
-                order.Contains("abc123"),
+                doc["sections"]!.AsObject().Count == 3,
                 string.Join(",", order));
 
             var (renderCode, rendered) = RunHash(Reg("render", koJson));
-            var clean = md.Replace("## Second [abc123]", "## Second");
+            var clean = md;
             Check("round-trip markdown-json-markdown identity",
                 renderCode == 0 && rendered == clean,
                 rendered == clean ? "" : $"rendered=[{rendered}]");
@@ -113,10 +112,10 @@ public static class HashIdTests
             Check("check json documents",
                 checkCode == 0 && checkOut.Contains("0 problems"),
                 checkOut.Trim());
-            var (getCode, getOut) = RunHash(Reg("get", "abc123"));
+            var (getCode, getOut) = RunHash(Reg("get", order[2]));
             Check("get section from json",
                 getCode == 0 && getOut.Contains("## Second") &&
-                getOut.Contains("body two") && !getOut.Contains("[abc123]"),
+                getOut.Contains("body two"),
                 getOut.Trim());
 
             // user documents carry no hashes: convert refuses
