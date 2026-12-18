@@ -692,6 +692,48 @@ public static class SystemTests
                 inputWaited["output"]!.GetValue<string>()
                     .Contains("input-only-line"),
                 inputWaited.ToJsonString());
+            // One-command lag regressions: a multi-line run, a
+            // timed-out run, and an input-only send each left a
+            // completion that the next run returned as its own
+            // output, shifting every later result by one command.
+            var multi = await terminals.Run(cmd.Id,
+                "echo multi-A\r\necho multi-B", 30, "lag-multi");
+            var afterMulti = await terminals.Run(cmd.Id,
+                "echo multi-C", 30, "lag-multi-next");
+            check("terminal run multi-line returns whole command",
+                (bool)multi["completed"]! &&
+                multi["output"]!.GetValue<string>().Contains("multi-A") &&
+                multi["output"]!.GetValue<string>().Contains("multi-B") &&
+                (bool)afterMulti["completed"]! &&
+                afterMulti["output"]!.GetValue<string>()
+                    .Contains("multi-C") &&
+                !afterMulti["output"]!.GetValue<string>()
+                    .Contains("multi-B"),
+                multi.ToJsonString() + afterMulti.ToJsonString());
+            var lagTimed = await terminals.Run(cmd.Id,
+                "ping -n 3 127.0.0.1 >nul & echo lag-slow", 1,
+                "lag-timeout");
+            var afterTimeout = await terminals.Run(cmd.Id,
+                "echo lag-next", 30, "lag-timeout-next");
+            check("terminal run after timeout returns own output",
+                !(bool)lagTimed["completed"]! &&
+                (bool)afterTimeout["completed"]! &&
+                afterTimeout["output"]!.GetValue<string>()
+                    .Contains("lag-next") &&
+                !afterTimeout["output"]!.GetValue<string>()
+                    .Contains("lag-slow"),
+                afterTimeout.ToJsonString());
+            await terminals.Run(cmd.Id, "echo lag-input", 0,
+                "lag-input-only");
+            var afterInput = await terminals.Run(cmd.Id,
+                "echo lag-after-input", 30, "lag-input-next");
+            check("terminal run after input-only returns own output",
+                (bool)afterInput["completed"]! &&
+                afterInput["output"]!.GetValue<string>()
+                    .Contains("lag-after-input") &&
+                !afterInput["output"]!.GetValue<string>()
+                    .Contains("lag-input\r"),
+                afterInput.ToJsonString());
             var negError = "";
             try { await terminals.Run(cmd.Id, "echo x", -1); }
             catch (ArgumentException e) { negError = e.Message; }
@@ -829,6 +871,22 @@ public static class SystemTests
                 (long)ok["command_exit_code"]! == 0 &&
                 ok["output"]!.GetValue<string>().Contains("ps-hello"),
                 ok.ToJsonString());
+            var psMulti = await terminals.Run(ps.Id,
+                "$lagPs = 'ps-kept'\nWrite-Output ps-multi-A\n" +
+                "Write-Output ps-multi-B", 30, "lag-ps-multi");
+            var psAfter = await terminals.Run(ps.Id,
+                "Write-Output $lagPs", 30, "lag-ps-next");
+            check("terminal run powershell multi-line whole command",
+                (bool)psMulti["completed"]! &&
+                psMulti["output"]!.GetValue<string>()
+                    .Contains("ps-multi-A") &&
+                psMulti["output"]!.GetValue<string>()
+                    .Contains("ps-multi-B") &&
+                psAfter["output"]!.GetValue<string>()
+                    .Contains("ps-kept") &&
+                !psAfter["output"]!.GetValue<string>()
+                    .Contains("ps-multi-B"),
+                psMulti.ToJsonString() + psAfter.ToJsonString());
             var bad = await terminals.Run(ps.Id,
                 "cmd /c exit 5", 30);
             check("terminal run powershell failure exit code",

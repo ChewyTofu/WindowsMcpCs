@@ -81,6 +81,10 @@ internal sealed class TerminalSessions
         // later result re-query still returns the output with
         // already_delivered=true instead of blocking duplicates.
         public bool Delivered;
+        // Temporary batch file for a wrapped multi-line cmd run;
+        // deleted once the record completes (cmd reads batch files
+        // incrementally, so it must survive a timeout).
+        public string? CleanupPath;
         public string State => Completion == null ? "running"
             : Delivered ? "delivered" : "completed";
     }
@@ -938,6 +942,7 @@ internal sealed class TerminalSessions
             }
             if (completion != null)
             {
+                DeleteCleanup(record);
                 if (record.StartOffset >= session.ConsumeCursor)
                     Consume(session, completion);
                 if (segmentOffset > completion.EndOffset)
@@ -976,6 +981,137 @@ internal sealed class TerminalSessions
             {
                 if (record.Completion != null || session.ReaderDone ||
                     session.Closed)
+                    continue;
+            }
+            await Task.WhenAny(changed, Task.Delay(remaining),
+                session.Proc.WaitAsync(remaining));
+        }
+    }
+
+
+    private static void DeleteCleanup(CommandRecord? record)
+    {
+        if (record?.CleanupPath == null) return;
+        try { File.Delete(record.CleanupPath); } catch { }
+        record.CleanupPath = null;
+    }
+
+    /// <summary>Prepare one run submission so it produces exactly
+    /// one prompt completion. A multi-line command written raw
+    /// prompts after every line, so run returned after the first
+    /// line and every later run returned the previous line's
+    /// output (one-command lag). PowerShell multi-line runs as a
+    /// dot-sourced script block (variables and cwd persist); cmd
+    /// multi-line runs through a temporary batch file invoked with
+    /// call (cwd and environment persist). Single-line commands
+    /// are written unchanged.</summary>
+    private static string PrepareRunCommand(Session session,
+        string command, CommandRecord record)
+    {
+        if (!command.Contains('\n')) return command;
+        if (session.Shell == "powershell")
+        {
+            var script = command.Replace("\r\n", "\n");
+            var encoded = Convert.ToBase64String(
+                Encoding.UTF8.GetBytes(script));
+            return ". ([ScriptBlock]::Create(" +
+                "[Text.Encoding]::UTF8.GetString(" +
+                $"[Convert]::FromBase64String('{encoded}'))))";
+        }
+        var path = Path.Combine(Path.GetTempPath(),
+            $"windows-mcp-run-{Guid.NewGuid():N}.bat");
+        var body = command.Replace("\r\n", "\n")
+            .Replace("\n", "\r\n");
+        File.WriteAllText(path, "@echo off\r\n" + body + "\r\n",
+            Utf8NoBom);
+        record.CleanupPath = path;
+        return $"call \"{path}\"";
+    }
+
+    /// <summary>Drain completions left by earlier submissions
+    /// (a timed-out run, an input-only send, or an extra prompt
+    /// signal) before writing a new command. Without this, the
+    /// next run matched the first unconsumed completion and
+    /// returned the previous command's output, shifting every
+    /// later result by one command. Drained output stays in the
+    /// retained buffer and remains recoverable by command_id or
+    /// explicit offset. Returns false when the deadline passes
+    /// with a previous command still running; the new command is
+    /// then not sent.</summary>
+    private static async Task<bool> DrainPendingAsync(
+        Session session, DateTimeOffset deadline)
+    {
+        while (true)
+        {
+            CommandRecord? pending;
+            lock (session.Gate)
+            {
+                var unconsumed = session.Completions.FirstOrDefault(
+                    c => c.Sequence > session.ReadySequence &&
+                         c.Sequence > session.ConsumedSequence);
+                if (unconsumed != null)
+                {
+                    Consume(session, unconsumed);
+                    continue;
+                }
+                pending = session.PendingCommands.Count > 0
+                    ? session.PendingCommands.Peek() : null;
+                if (pending == null) return true;
+                if (pending.Completion != null)
+                {
+                    Consume(session, pending.Completion);
+                    DeleteCleanup(pending);
+                    continue;
+                }
+            }
+            if (session.Proc.HasExited || session.Closed)
+                return true;
+            var remaining = deadline - DateTimeOffset.Now;
+            if (remaining <= TimeSpan.Zero) return false;
+            var changed = session.ChangedTask;
+            lock (session.Gate)
+            {
+                if (pending.Completion != null ||
+                    session.ReaderDone || session.Closed)
+                    continue;
+            }
+            await Task.WhenAny(changed, Task.Delay(remaining),
+                session.Proc.WaitAsync(remaining));
+        }
+    }
+
+    /// <summary>Event-wait for this exact record's completion,
+    /// shell exit, or the deadline. Waiting on the record (not
+    /// the first unconsumed completion) keeps a run's result
+    /// attributed to its own command.</summary>
+    private static async Task<(bool Completed, bool TimedOut,
+        Completion? Completion)> WaitForRecordAsync(
+        Session session, CommandRecord record,
+        DateTimeOffset deadline)
+    {
+        while (true)
+        {
+            Completion? completion;
+            bool readerDone, closed;
+            lock (session.Gate)
+            {
+                completion = record.Completion;
+                readerDone = session.ReaderDone;
+                closed = session.Closed;
+            }
+            if (completion != null)
+                return (true, false, completion);
+            if (session.Proc.HasExited && (readerDone || closed))
+                return (true, false, null);
+            if (closed) return (session.Proc.HasExited, false, null);
+            var remaining = deadline - DateTimeOffset.Now;
+            if (remaining <= TimeSpan.Zero)
+                return (false, true, null);
+            var changed = session.ChangedTask;
+            lock (session.Gate)
+            {
+                if (record.Completion != null ||
+                    session.ReaderDone || session.Closed)
                     continue;
             }
             await Task.WhenAny(changed, Task.Delay(remaining),
@@ -1031,23 +1167,45 @@ internal sealed class TerminalSessions
         await session.RunGate.WaitAsync();
         try
         {
-            int startOffset;
-            long afterSequence;
-            lock (session.Gate)
+            var deadline = DateTimeOffset.Now +
+                TimeSpan.FromSeconds(timeoutSeconds);
+            if (!await DrainPendingAsync(session, deadline))
             {
-                startOffset = session.ConsumeCursor;
-                afterSequence = session.ConsumedSequence;
+                // A previous command is still running and the
+                // timeout budget is spent draining it. The new
+                // command was not sent and its command_id was not
+                // registered, so the caller can retry the same id
+                // or recover the previous command by result.
+                int drainStart;
+                lock (session.Gate)
+                    drainStart = session.ConsumeCursor;
+                var notSent = CompletionResult(session, drainStart,
+                    completed: false, timedOut: true,
+                    completion: null, maxOutputChars);
+                notSent["sent"] = false;
+                if (!string.IsNullOrEmpty(commandId))
+                    notSent["command_id"] = commandId;
+                return AnnotateRecord(notSent, session, null,
+                    completed: false);
             }
+            int startOffset;
+            lock (session.Gate)
+                startOffset = session.ConsumeCursor;
             var record = RegisterCommand(session, commandId,
                 startOffset);
             session.MirrorWrite($"> {command}\n");
-            Write(session, command);
+            Write(session,
+                PrepareRunCommand(session, command, record));
             var (completed, timedOut, completion) =
-                await WaitForCompletionAsync(session, startOffset,
-                    timeoutSeconds, afterSequence, emptyAtStart: true);
-            if (completed) Consume(session, completion);
+                await WaitForRecordAsync(session, record, deadline);
+            if (completed)
+            {
+                Consume(session, completion);
+                DeleteCleanup(record);
+            }
             var result = CompletionResult(session, startOffset,
                 completed, timedOut, completion, maxOutputChars);
+            result["sent"] = true;
             return AnnotateRecord(result, session, record, completed);
         }
         finally { session.RunGate.Release(); }

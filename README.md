@@ -304,6 +304,8 @@ So the following was changed:
   When subagents work in parallel, each agent runs its own client and sessions are assigned per agent.
   Sharing one session guarantees neither command order nor output attribution.
   An explicit `timeout_seconds=0` is input-only and returns immediately.
+  A multi-line command runs as one unit and returns after the whole command, and a later `run` first drains a previous timed-out or input-only command's completion instead of returning that output as its own.
+  If the timeout budget is spent draining, the new command is not sent and returns `sent=false`.
   An explicit terminal-session leaf rule (`Terminal.open`/`Terminal.run`) wins; without one, `open`/`run` follow the `PowerShell` rule.
   The Development preset explicitly allows `Terminal.open`, `Terminal.run`, and `PowerShell`.
   Legacy config rules `Terminal.start`/`send`/`read`/`wait`/`status` migrate to `open`/`run`/`result`/`result`/`list`.
