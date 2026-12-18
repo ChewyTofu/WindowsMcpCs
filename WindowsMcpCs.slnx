@@ -15,17 +15,17 @@
   </Folder>
   <Folder Name="/Solution Items/">
     <File Path="README.ko.md" />
-    <File Path="README.ko.has
-    <File Path="README.hash.json" />h.json" />
+    <File Path="README.ko.hash.json" />
+    <File Path="README.hash.json" />
     <File Path="README.md" />
     <File Path="AGENTS.ko.md" />
     <File Path="AGENTS.ko.hash.json" />
     <File Path="AGENTS.md" />
     <File Path="AGENTS.hash.json" />
   </Folder>
-  <Folder Na
-    <File Path="GenDocs/User/windows-mcp-config-gui.ko.has
-    <File Path="GenDocs/User/windows-mcp-config-gui.hash.json" />h.json" />me="/GenDocs/">
+  <Folder Name="/GenDocs/">
+    <File Path="GenDocs/User/windows-mcp-config-gui.ko.hash.json" />
+    <File Path="GenDocs/User/windows-mcp-config-gui.hash.json" />
     <File Path="GenDocs/User/windows-mcp-config-gui.ko.md" />
     <File Path="GenDocs/User/windows-mcp-config-gui.md" />
     <File Path="GenDocs/Agent/port-verification.hash.json" />
