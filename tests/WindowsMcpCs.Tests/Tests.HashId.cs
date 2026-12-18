@@ -126,7 +126,7 @@ public static class HashIdTests
                 entry["repository"]!.GetValue<string>() == "repo" &&
                 entry["document"]!.GetValue<string>() == "doc.ko.hash.json" &&
                 entry["index"]!.GetValue<int>() == 2 &&
-                entry["title"]!.GetValue<string>() == "Second",
+                entry.Count == 3 && !reg.ContainsKey("order"),
                 entry.ToJsonString());
             Check("registry define holds no location strings",
                 reg["define"]!.AsObject().All(kv =>

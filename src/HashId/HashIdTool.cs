@@ -15,10 +15,10 @@
 //   hash-registry/<repository>/agent/registry.json
 //   hash-registry/<repository>/user/registry.json
 // Each registry.json is a cache of where every existing hash lives:
-// define (id -> substitution string), section (id -> repository name,
-// document file path relative to that repository root, section index
-// in the document order, title, lines, characters) and order (section
-// IDs in document order). Location and index are plain values, never
+// define (id -> substitution string) and section (id -> repository
+// name, document file path relative to that repository root, section
+// index in the document order). Nothing else is cached: title and body
+// live in the document itself. Location and index are plain values, never
 // define IDs, so get can open the document and return the section body
 // directly. User documents carry no hashes; check enforces that.
 using System.Security.Cryptography;
@@ -32,8 +32,7 @@ namespace HashId;
 public sealed class HashIdException(string message) : Exception(message);
 
 internal sealed record SectionItem(string Id, string Repository, string Document,
-    string Title, int Index, int Lines, int Characters, string Body,
-    string Format = "json");
+    string Title, int Index);
 
 internal sealed record JsonSection(string Id, int Level, string Title, string Body);
 
@@ -115,11 +114,10 @@ public static partial class HashIdTool
     private static JsonObject LoadRegistry(string path)
     {
         if (!File.Exists(path))
-            return new JsonObject { ["define"] = new JsonObject(), ["section"] = new JsonObject(), ["order"] = new JsonArray() };
+            return new JsonObject { ["define"] = new JsonObject(), ["section"] = new JsonObject() };
         var data = JsonNode.Parse(File.ReadAllText(path, Encoding.UTF8))!.AsObject();
         data["define"] ??= new JsonObject();
         data["section"] ??= new JsonObject();
-        data["order"] ??= new JsonArray();
         return data;
     }
 
@@ -270,16 +268,12 @@ public static partial class HashIdTool
                 for (var i = 0; i < doc.Sections.Count; i++)
                 {
                     var sec = doc.Sections[i];
-                    var rendered = RenderSection(sec, null);
                     if (seen.TryGetValue(sec.Id, out var prev) && prev != key)
                         problems.Add($"duplicate id [{sec.Id}]: {prev} and {repo}/{rel}");
                     seen.TryAdd(sec.Id, key);
                     foreach (Match m in RefRe().Matches(sec.Title + sec.Body))
                         referenced.Add(m.Groups[1].Value);
-                    found[(repo, "agent")].Add(new SectionItem(sec.Id, repo, rel,
-                        sec.Title, i,
-                        rendered.Count(c => c == '\n') + (rendered.EndsWith('\n') ? 0 : 1),
-                        rendered.Length, rendered, "json"));
+                    found[(repo, "agent")].Add(new SectionItem(sec.Id, repo, rel, sec.Title, i));
                 }
             }
         }
@@ -296,7 +290,7 @@ public static partial class HashIdTool
         {
             var reg = regs[(repo, aud)];
             reg["section"] = new JsonObject();
-            reg["order"] = new JsonArray();
+            reg.Remove("order");
             foreach (var item in items)
             {
                 var section = reg["section"]!.AsObject();
@@ -315,14 +309,7 @@ public static partial class HashIdTool
                     ["repository"] = item.Repository,
                     ["document"] = item.Document,
                     ["index"] = item.Index,
-                    ["title"] = item.Title,
-                    ["lines"] = item.Lines,
-                    ["characters"] = item.Characters,
-                    ["format"] = item.Format,
                 };
-                if (!reg["order"]!.AsArray().Any(
-                        n => n!.GetValue<string>() == item.Id))
-                    reg["order"]!.AsArray().Add(item.Id);
             }
             // Drop auto-generated defines from the old format (repository
             // names, document paths, section titles stored as define
@@ -406,8 +393,7 @@ public static partial class HashIdTool
         foreach (var (key, reg) in regs)
         {
             var exp = expected[key];
-            if (!JsonNode.DeepEquals(reg["section"], exp["section"]) ||
-                !JsonNode.DeepEquals(reg["order"], exp["order"]))
+            if (!JsonNode.DeepEquals(reg["section"], exp["section"]))
                 problems.Add($"stale registry: {key.Item1}/{key.Item2} (run update)");
         }
         foreach (var p in problems) Console.Error.WriteLine($"ERROR {p}");
@@ -592,7 +578,6 @@ public static partial class HashIdTool
         var data = new JsonObject
         {
             ["format"] = "hash-document/1",
-            ["audience"] = doc.Audience,
             ["order"] = new JsonArray(doc.Sections
                 .Select(s => (JsonNode)JsonValue.Create(s.Id)).ToArray()),
             ["sections"] = sections,
