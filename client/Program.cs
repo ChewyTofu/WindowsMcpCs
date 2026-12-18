@@ -23,10 +23,12 @@ internal static class Program
 
     private static async Task<int> Main(string[] args)
     {
+        string? resolvedToken = null;
         try
         {
             var opt = Options.Parse(args);
-            using var client = new McpClient(opt.Endpoint, await opt.ResolveTokenAsync(), opt.TimeoutSeconds, opt.Proxy);
+            resolvedToken = await opt.ResolveTokenAsync();
+            using var client = new McpClient(opt.Endpoint, resolvedToken, opt.TimeoutSeconds, opt.Proxy);
             switch (opt.Command)
             {
                 case "list-tools":
@@ -35,28 +37,29 @@ internal static class Program
                     return 0;
                 case "call-tool":
                 {
-                    await client.InitializeAsync();
-                    var arguments = JsonNode.Parse(await File.ReadAllTextAsync(opt.Required("arguments-file"))) as JsonObject
+                    var name = opt.Required("name");
+                    var arguments = await ReadJsonFileAsync(opt.Required("arguments-file")) as JsonObject
                         ?? throw new ArgumentException("arguments must be a JSON object");
+                    await client.InitializeAsync();
                     var result = await client.SendAsync("tools/call",
-                        new JsonObject { ["name"] = opt.Required("name"), ["arguments"] = arguments });
-                    Console.WriteLine(result.ToJsonString());
-                    return result["isError"]?.GetValue<bool>() == true ? 1 : 0;
+                        new JsonObject { ["name"] = name, ["arguments"] = arguments });
+                    Console.WriteLine(Redact(result.ToJsonString(), resolvedToken));
+                    return IsError(result) ? 1 : 0;
                 }
                 case "batch":
                 {
                     // Calls the server Batch tool: sequential steps, stop on error
                     // unless the calls file says otherwise.
-                    await client.InitializeAsync();
-                    var calls = JsonNode.Parse(await File.ReadAllTextAsync(opt.Required("calls-file")))
+                    var calls = await ReadJsonFileAsync(opt.Required("calls-file"))
                         ?? throw new ArgumentException("calls file is empty");
                     var arguments = calls is JsonArray
                         ? new JsonObject { ["calls"] = calls }
                         : calls as JsonObject ?? throw new ArgumentException("calls must be a JSON array or object");
+                    await client.InitializeAsync();
                     var result = await client.SendAsync("tools/call",
                         new JsonObject { ["name"] = "Batch", ["arguments"] = arguments });
-                    Console.WriteLine(result.ToJsonString());
-                    return result["isError"]?.GetValue<bool>() == true ? 1 : 0;
+                    Console.WriteLine(Redact(result.ToJsonString(), resolvedToken));
+                    return IsError(result) ? 1 : 0;
                 }
                 case "upload":
                     return await client.UploadAsync(opt.Required("local-path"), opt.Required("remote-path"), opt.Has("overwrite"));
@@ -73,8 +76,26 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"error: {ex.Message}");
+            var chain = new List<string>();
+            for (var e = ex; e is not null; e = e.InnerException) chain.Add(e.Message);
+            Console.Error.WriteLine($"error: {Redact(string.Join(": ", chain), resolvedToken)}");
             return 1;
+        }
+    }
+
+    internal static string Redact(string text, string? secret) =>
+        string.IsNullOrEmpty(secret) ? text : text.Replace(secret, "<redacted>", StringComparison.Ordinal);
+
+    private static bool IsError(JsonObject result) =>
+        result["isError"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+
+    private static async Task<JsonNode?> ReadJsonFileAsync(string path)
+    {
+        try { return JsonNode.Parse(await File.ReadAllTextAsync(path)); }
+        catch (JsonException ex)
+        {
+            throw new ArgumentException(
+                $"file is not valid JSON: {path} (line {ex.LineNumber}, byte {ex.BytePositionInLine})");
         }
     }
 
@@ -121,11 +142,29 @@ internal static class Program
             _values.TryGetValue(name, out var v) ? v : throw new ArgumentException($"--{name} is required");
         public bool Has(string name) => _flags.Contains(name);
 
+        private static readonly HashSet<string> GlobalOptions = new()
+        {
+            "endpoint", "token-env", "credential-source", "muse-connector-name",
+            "muse-authd-socket", "proxy", "timeout-seconds", "config",
+        };
+        private static readonly Dictionary<string, string[]> CommandOptions = new()
+        {
+            ["list-tools"] = Array.Empty<string>(),
+            ["call-tool"] = new[] { "name", "arguments-file" },
+            ["batch"] = new[] { "calls-file" },
+            ["upload"] = new[] { "local-path", "remote-path" },
+            ["download"] = new[] { "remote-path", "local-path" },
+            ["upload-many"] = new[] { "manifest-file" },
+            ["download-many"] = new[] { "manifest-file" },
+        };
+
         public static Options Parse(string[] args)
         {
             var opt = new Options();
             string? configPath = null;
-            string tokenEnv = "WINDOWS_MCP_TOKEN";
+            string? tokenEnv = null;
+            int? timeout = null;
+            var seen = new HashSet<string>();
             for (var i = 0; i < args.Length; i++)
             {
                 var a = args[i];
@@ -136,61 +175,171 @@ internal static class Program
                     continue;
                 }
                 var name = a[2..];
+                if (!seen.Add(name)) throw new ArgumentException($"option --{name} is given more than once");
                 if (name is "overwrite") { opt._flags.Add(name); continue; }
-                if (i + 1 >= args.Length) throw new ArgumentException($"--{name} needs a value");
+                if (i + 1 >= args.Length || args[i + 1].StartsWith("--"))
+                    throw new ArgumentException($"--{name} needs a value");
                 var value = args[++i];
                 switch (name)
                 {
                     case "endpoint": opt.Endpoint = value; break;
                     case "token-env": tokenEnv = value; break;
-                    case "credential-source": opt.CredentialSource = value; opt._values["credential-source"] = value; break;
-                    case "muse-connector-name": opt.MuseConnectorName = value; opt._values["muse-connector-name"] = value; break;
-                    case "muse-authd-socket": opt.MuseAuthdSocket = value; opt._values["muse-authd-socket"] = value; break;
+                    case "credential-source": opt.CredentialSource = value; opt._values[name] = value; break;
+                    case "muse-connector-name": opt.MuseConnectorName = value; opt._values[name] = value; break;
+                    case "muse-authd-socket": opt.MuseAuthdSocket = value; opt._values[name] = value; break;
                     case "proxy": opt.Proxy = value; break;
-                    case "timeout-seconds": opt.TimeoutSeconds = int.Parse(value); break;
+                    case "timeout-seconds": timeout = ParseTimeout(value, "--timeout-seconds"); break;
                     case "config": configPath = value; break;
                     default: opt._values[name] = value; break;
                 }
             }
+            ValidateCommand(opt);
             var explicitConfig = configPath is not null;
-            configPath ??= Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                ".windows-mcp", "client.json");
-            if (explicitConfig || File.Exists(configPath))
+            if (configPath is null)
             {
-                var cfg = JsonNode.Parse(File.ReadAllText(configPath)) as JsonObject
-                    ?? throw new ArgumentException("config must be a JSON object");
-                if (opt.Endpoint.Length == 0) opt.Endpoint = cfg["endpoint"]?.GetValue<string>() ?? "";
-                if (cfg["tokenEnv"]?.GetValue<string>() is { } te) tokenEnv = te;
-                opt.ConfigToken = cfg["token"]?.GetValue<string>();
-                if (!opt._values.ContainsKey("credential-source") &&
-                    cfg["credentialSource"]?.GetValue<string>() is { } cs) opt.CredentialSource = cs;
-                if (!opt._values.ContainsKey("muse-connector-name") &&
-                    cfg["museConnectorName"]?.GetValue<string>() is { } cn) opt.MuseConnectorName = cn;
-                if (!opt._values.ContainsKey("muse-authd-socket") &&
-                    cfg["museAuthdSocket"]?.GetValue<string>() is { } ms) opt.MuseAuthdSocket = ms;
-                if (cfg["proxy"]?.GetValue<string>() is { } px) opt.Proxy ??= px;
-                if (cfg["timeoutSeconds"] is { } ts) opt.TimeoutSeconds = ts.GetValue<int>();
+                var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                if (profile.Length > 0)
+                    configPath = Path.Combine(profile, ".windows-mcp", "client.json");
             }
+            if (configPath is not null && (explicitConfig || File.Exists(configPath)))
+            {
+                var cfg = ReadConfig(configPath);
+                if (opt.Endpoint.Length == 0) opt.Endpoint = ConfigString(cfg, "endpoint") ?? "";
+                tokenEnv ??= ConfigString(cfg, "tokenEnv");
+                opt.ConfigToken = ConfigString(cfg, "token");
+                if (!opt._values.ContainsKey("credential-source") &&
+                    ConfigString(cfg, "credentialSource") is { } cs) opt.CredentialSource = cs;
+                if (!opt._values.ContainsKey("muse-connector-name") &&
+                    ConfigString(cfg, "museConnectorName") is { } cn) opt.MuseConnectorName = cn;
+                if (!opt._values.ContainsKey("muse-authd-socket") &&
+                    ConfigString(cfg, "museAuthdSocket") is { } ms) opt.MuseAuthdSocket = ms;
+                if (ConfigString(cfg, "proxy") is { } px) opt.Proxy ??= px;
+                if (timeout is null && cfg["timeoutSeconds"] is { } ts)
+                    timeout = ts is JsonValue tv && tv.TryGetValue<int>(out var tsv)
+                        ? CheckTimeout(tsv, "config timeoutSeconds")
+                        : throw new ArgumentException("config timeoutSeconds must be an integer");
+            }
+            if (timeout is { } t) opt.TimeoutSeconds = t;
+            tokenEnv ??= "WINDOWS_MCP_TOKEN";
+            if (tokenEnv.Length == 0 || tokenEnv.Any(char.IsWhiteSpace) || tokenEnv.Contains('='))
+                throw new ArgumentException("token environment variable name is invalid");
             if (opt.Endpoint.Length == 0)
                 opt.Endpoint = Environment.GetEnvironmentVariable("WINDOWS_MCP_ENDPOINT") ?? "";
             if (opt.Endpoint.Length == 0)
                 throw new ArgumentException("--endpoint, config endpoint, or WINDOWS_MCP_ENDPOINT is required");
-            if (opt.TimeoutSeconds <= 0)
-                throw new ArgumentException("--timeout-seconds must be positive");
+            ValidateEndpoint(opt.Endpoint);
             opt.Proxy ??= Environment.GetEnvironmentVariable("WINDOWS_MCP_PROXY");
+            if (!string.IsNullOrEmpty(opt.Proxy)) ValidateProxy(opt.Proxy);
+            else opt.Proxy = null;
             if (opt.CredentialSource is not ("config" or "env" or "muse-connector"))
                 throw new ArgumentException("--credential-source must be config, env, or muse-connector");
+            if (opt.MuseConnectorName.Length == 0)
+                throw new ArgumentException("--muse-connector-name must not be empty");
+            if (opt.MuseAuthdSocket is { Length: 0 })
+                throw new ArgumentException("--muse-authd-socket must not be empty");
             opt.Token = Environment.GetEnvironmentVariable(tokenEnv);
             return opt;
+        }
+
+        private static void ValidateCommand(Options opt)
+        {
+            if (!CommandOptions.TryGetValue(opt.Command, out var allowed))
+                throw new ArgumentException(opt.Command.Length == 0
+                    ? "a command is required (list-tools, call-tool, batch, upload, download, upload-many, download-many)"
+                    : $"unknown command: {opt.Command}");
+            foreach (var name in opt._values.Keys)
+                if (!GlobalOptions.Contains(name) && !allowed.Contains(name))
+                    throw new ArgumentException($"--{name} is not an option of {opt.Command}");
+            foreach (var required in allowed)
+                if (!opt._values.ContainsKey(required))
+                    throw new ArgumentException($"--{required} is required for {opt.Command}");
+            if (opt._flags.Contains("overwrite") && opt.Command is not ("upload" or "upload-many"))
+                throw new ArgumentException($"--overwrite is not an option of {opt.Command}");
+        }
+
+        private static JsonObject ReadConfig(string path)
+        {
+            string text;
+            try { text = File.ReadAllText(path); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new ArgumentException($"cannot read config file: {path} ({ex.GetType().Name})");
+            }
+            JsonNode? node;
+            try { node = JsonNode.Parse(text); }
+            catch (JsonException ex)
+            {
+                // Do not echo the parser message: it can contain a snippet of
+                // the file, and the file may hold the token.
+                throw new ArgumentException(
+                    $"config file is not valid JSON: {path} (line {ex.LineNumber}, byte {ex.BytePositionInLine})");
+            }
+            var cfg = node as JsonObject
+                ?? throw new ArgumentException($"config must be a JSON object: {path}");
+            var known = new HashSet<string>
+            {
+                "endpoint", "token", "tokenEnv", "timeoutSeconds", "credentialSource",
+                "museConnectorName", "museAuthdSocket", "proxy",
+            };
+            foreach (var key in cfg.Select(kv => kv.Key))
+                if (!known.Contains(key))
+                    throw new ArgumentException($"unknown config key: {key} in {path}");
+            return cfg;
+        }
+
+        private static string? ConfigString(JsonObject cfg, string key)
+        {
+            if (cfg[key] is not { } node) return null;
+            if (node is JsonValue v && v.TryGetValue<string>(out var s)) return s;
+            throw new ArgumentException($"config {key} must be a string");
+        }
+
+        // CancellationTokenSource accepts at most int.MaxValue milliseconds.
+        private const int MaxTimeoutSeconds = int.MaxValue / 1000;
+
+        private static int ParseTimeout(string value, string source) =>
+            int.TryParse(value, out var seconds)
+                ? CheckTimeout(seconds, source)
+                : throw new ArgumentException($"{source} must be an integer number of seconds: {value}");
+
+        private static int CheckTimeout(int seconds, string source) =>
+            seconds is > 0 and <= MaxTimeoutSeconds
+                ? seconds
+                : throw new ArgumentException(
+                    $"{source} must be between 1 and {MaxTimeoutSeconds} seconds: {seconds}");
+
+        private static void ValidateEndpoint(string endpoint)
+        {
+            if (!Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) ||
+                uri.Scheme is not ("http" or "https") || uri.Host.Length == 0)
+                throw new ArgumentException("endpoint must be an absolute http or https URL");
+            if (uri.UserInfo.Length > 0 || uri.Query.Length > 0 || uri.Fragment.Length > 0)
+                throw new ArgumentException("endpoint must not contain user info, a query, or a fragment");
+        }
+
+        private static void ValidateProxy(string proxy)
+        {
+            if (!Uri.TryCreate(proxy, UriKind.Absolute, out var uri) ||
+                uri.Scheme is not ("http" or "https") || uri.Host.Length == 0)
+                throw new ArgumentException("proxy must be an absolute http or https URL");
+        }
+
+        private static string? CleanToken(string? token, string source)
+        {
+            if (string.IsNullOrEmpty(token)) return null;
+            if (token.Any(char.IsWhiteSpace) || token.Any(char.IsControl))
+                throw new ArgumentException($"{source} token contains whitespace or control characters");
+            return token;
         }
 
         public async Task<string?> ResolveTokenAsync()
         {
             // Priority: config file token first (default), environment token
             // as fallback. Explicit env source reads only the environment.
-            if (CredentialSource == "config") return ConfigToken ?? Token;
-            if (CredentialSource == "env") return Token;
+            // An empty token counts as absent.
+            if (CredentialSource == "config")
+                return CleanToken(ConfigToken, "config") ?? CleanToken(Token, "environment");
+            if (CredentialSource == "env") return CleanToken(Token, "environment");
             var endpoint = new Uri(Endpoint);
             if (endpoint.Scheme != "https")
                 throw new ArgumentException(
@@ -198,6 +347,8 @@ internal static class Program
             var socketPath = MuseAuthdSocket
                 ?? Environment.GetEnvironmentVariable("JARVIS_AUTHD_SOCK")
                 ?? "/run/hatch/auth/authd.sock";
+            if (socketPath.Length == 0)
+                throw new ArgumentException("Muse auth socket path must not be empty");
             return await MuseSurrogate.FetchAsync(socketPath, MuseConnectorName, TimeoutSeconds);
         }
     }
@@ -210,17 +361,25 @@ internal sealed class McpClient : IDisposable
     private string? _session;
     private string _protocol = "2025-11-25";
     private int _sequence;
+    private readonly string? _token;
 
     public McpClient(string endpoint, string? token, int timeoutSeconds, string? proxy = null)
     {
         _endpoint = new Uri(endpoint);
-        var handler = new HttpClientHandler { AllowAutoRedirect = false };
+        // Only an explicitly configured proxy is used; environment proxy
+        // variables must not silently reroute requests (or the credential).
+        var handler = new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+            UseProxy = !string.IsNullOrEmpty(proxy),
+        };
         if (!string.IsNullOrEmpty(proxy))
             handler.Proxy = new WebProxy(proxy);
         _http = new HttpClient(handler)
         {
             Timeout = TimeSpan.FromSeconds(timeoutSeconds),
         };
+        _token = token;
         if (!string.IsNullOrEmpty(token))
             _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
     }
@@ -237,7 +396,8 @@ internal sealed class McpClient : IDisposable
             ["capabilities"] = new JsonObject(),
             ["clientInfo"] = new JsonObject { ["name"] = "windows-mcp-cs-client", ["version"] = "1" },
         });
-        _protocol = result["protocolVersion"]?.GetValue<string>() ?? _protocol;
+        if (result["protocolVersion"] is JsonValue pv && pv.TryGetValue<string>(out var pvs))
+            _protocol = pvs;
         await SendAsync("notifications/initialized", new JsonObject(), notification: true);
     }
 
@@ -282,16 +442,32 @@ internal sealed class McpClient : IDisposable
                 if (result is not null) return result;
             }
         }
+        if (data.Length > 0)
+        {
+            var last = Decode(data.ToString(), id!.Value);
+            if (last is not null) return last;
+        }
         throw new InvalidOperationException("event stream ended before the matching result");
     }
 
     private static JsonObject? Decode(string payload, int requestId)
     {
-        var message = JsonNode.Parse(payload) as JsonObject
-            ?? throw new InvalidOperationException("invalid JSON-RPC message");
-        if (message["id"]?.GetValue<int>() != requestId) return null;
+        JsonObject message;
+        try
+        {
+            message = JsonNode.Parse(payload) as JsonObject
+                ?? throw new InvalidOperationException("invalid JSON-RPC message");
+        }
+        catch (JsonException)
+        {
+            throw new InvalidOperationException("invalid JSON-RPC message");
+        }
+        var idMatches = message["id"] is JsonValue idv &&
+                        idv.TryGetValue<int>(out var mid) && mid == requestId;
+        if (!idMatches && message["error"] is null) return null;
         if (message["error"] is { } error)
             throw new InvalidOperationException($"MCP error: {error.ToJsonString()}");
+        if (!idMatches) return null;
         return message["result"] as JsonObject
             ?? throw new InvalidOperationException("MCP returned no result object");
     }
@@ -305,14 +481,16 @@ internal sealed class McpClient : IDisposable
     public async Task<int> UploadAsync(string localPath, string remotePath, bool overwrite)
     {
         var query = $"/files?path={Uri.EscapeDataString(remotePath)}" + (overwrite ? "&overwrite=true" : "");
+        if (!File.Exists(localPath))
+            throw new ArgumentException($"local file not found: {localPath}");
         using var request = new HttpRequestMessage(HttpMethod.Put, FilesUri(query));
-        var bytes = await File.ReadAllBytesAsync(localPath);
-        request.Content = new ByteArrayContent(bytes);
+        var stream = File.OpenRead(localPath);
+        request.Content = new StreamContent(stream);
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
-        request.Headers.TryAddWithoutValidation("x-sha256",
-            Convert.ToHexStringLower(SHA256.HashData(bytes)));
+        request.Content.Headers.ContentLength = stream.Length;
+        request.Headers.TryAddWithoutValidation("x-sha256", await Sha256Async(localPath));
         using var response = await _http.SendAsync(request);
-        Console.WriteLine(await response.Content.ReadAsStringAsync());
+        Console.WriteLine(Program.Redact(await response.Content.ReadAsStringAsync(), _token));
         return response.IsSuccessStatusCode ? 0 : 1;
     }
 
@@ -323,30 +501,76 @@ internal sealed class McpClient : IDisposable
             HttpCompletionOption.ResponseHeadersRead);
         if (!response.IsSuccessStatusCode)
         {
-            Console.Error.WriteLine(await response.Content.ReadAsStringAsync());
+            Console.Error.WriteLine(Program.Redact(await response.Content.ReadAsStringAsync(), _token));
             return 1;
         }
-        await using var output = File.Create(localPath);
-        await response.Content.CopyToAsync(output);
-        output.Close();
+        var expectedSha = response.Headers.TryGetValues("x-sha256", out var shas)
+            ? shas.FirstOrDefault() : null;
+        var digest = await WriteAtomicallyAsync(localPath,
+            async output => await response.Content.CopyToAsync(output), expectedSha);
         Console.WriteLine(new JsonObject
         {
             ["path"] = remotePath,
             ["size"] = new FileInfo(localPath).Length,
-            ["sha256"] = await Sha256Async(localPath),
+            ["sha256"] = digest,
         }.ToJsonString());
         return 0;
+    }
+
+    // Writes to a temporary file beside the target and moves it over the
+    // target only after the copy (and caller checks) succeed, so a failed
+    // download never destroys an existing local file.
+    private static async Task<string> WriteAtomicallyAsync(
+        string localPath, Func<Stream, Task> write, string? expectedSha256 = null)
+    {
+        var full = Path.GetFullPath(localPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        var temp = full + ".tmp-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            await using (var output = File.Create(temp)) await write(output);
+            var digest = await Sha256Async(temp);
+            if (expectedSha256 is not null && digest != expectedSha256)
+                throw new InvalidOperationException($"sha256 mismatch: {localPath}");
+            File.Move(temp, full, overwrite: true);
+            return digest;
+        }
+        finally
+        {
+            if (File.Exists(temp)) File.Delete(temp);
+        }
     }
 
     private sealed record Pair(string Local, string Remote);
 
     private static async Task<List<Pair>> ReadManifestAsync(string manifestFile)
     {
-        var pairs = JsonNode.Parse(await File.ReadAllTextAsync(manifestFile)) as JsonArray
+        JsonNode? node;
+        try { node = JsonNode.Parse(await File.ReadAllTextAsync(manifestFile)); }
+        catch (JsonException ex)
+        {
+            throw new ArgumentException(
+                $"manifest is not valid JSON: {manifestFile} (line {ex.LineNumber}, byte {ex.BytePositionInLine})");
+        }
+        var entries = node as JsonArray
             ?? throw new ArgumentException("manifest must be a JSON array");
-        return pairs.Select(p => new Pair(
-            p?["local_path"]?.GetValue<string>() ?? throw new ArgumentException("manifest entry needs local_path"),
-            p?["remote_path"]?.GetValue<string>() ?? throw new ArgumentException("manifest entry needs remote_path"))).ToList();
+        if (entries.Count == 0) throw new ArgumentException("manifest must not be empty");
+        var pairs = new List<Pair>();
+        foreach (var entry in entries)
+        {
+            var obj = entry as JsonObject
+                ?? throw new ArgumentException("manifest entry must be a JSON object");
+            string Field(string name) =>
+                obj[name] is JsonValue v && v.TryGetValue<string>(out var value) && value.Length > 0
+                    ? value
+                    : throw new ArgumentException($"manifest entry needs a non-empty string {name}");
+            pairs.Add(new Pair(Field("local_path"), Field("remote_path")));
+        }
+        if (pairs.GroupBy(p => p.Local).Any(g => g.Count() > 1))
+            throw new ArgumentException("manifest has duplicate local_path entries");
+        if (pairs.GroupBy(p => p.Remote).Any(g => g.Count() > 1))
+            throw new ArgumentException("manifest has duplicate remote_path entries");
+        return pairs;
     }
 
     public async Task<int> UploadManyAsync(string manifestFile, bool overwrite)
@@ -354,12 +578,16 @@ internal sealed class McpClient : IDisposable
         var pairs = await ReadManifestAsync(manifestFile);
         var entries = new JsonArray();
         foreach (var pair in pairs)
+        {
+            if (!File.Exists(pair.Local))
+                throw new ArgumentException($"local file not found: {pair.Local}");
             entries.Add(new JsonObject
             {
                 ["path"] = pair.Remote,
                 ["size"] = new FileInfo(pair.Local).Length,
                 ["sha256"] = await Sha256Async(pair.Local),
             });
+        }
         var manifestLine = Encoding.UTF8.GetBytes(new JsonObject { ["files"] = entries }.ToJsonString() + "\n");
         using var body = new MemoryStream();
         body.Write(manifestLine);
@@ -377,7 +605,7 @@ internal sealed class McpClient : IDisposable
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         request.Content.Headers.ContentLength = body.Length;
         using var response = await _http.SendAsync(request);
-        Console.WriteLine(await response.Content.ReadAsStringAsync());
+        Console.WriteLine(Program.Redact(await response.Content.ReadAsStringAsync(), _token));
         return response.IsSuccessStatusCode ? 0 : 1;
     }
 
@@ -392,7 +620,7 @@ internal sealed class McpClient : IDisposable
             new StringContent(requestBody.ToJsonString(), Encoding.UTF8, "application/json"));
         if (!response.IsSuccessStatusCode)
         {
-            Console.Error.WriteLine(await response.Content.ReadAsStringAsync());
+            Console.Error.WriteLine(Program.Redact(await response.Content.ReadAsStringAsync(), _token));
             return 1;
         }
         await using var stream = await response.Content.ReadAsStreamAsync();
@@ -402,9 +630,14 @@ internal sealed class McpClient : IDisposable
         var results = new JsonArray();
         for (var i = 0; i < pairs.Count; i++)
         {
-            var size = entries[i]?["size"]?.GetValue<long>() ?? throw new InvalidOperationException("bad entry");
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(pairs[i].Local))!);
-            await using (var output = File.Create(pairs[i].Local))
+            var size = entries[i]?["size"] is JsonValue sv && sv.TryGetValue<long>(out var sz) && sz >= 0
+                ? sz
+                : throw new InvalidOperationException("bad entry size");
+            var expected = entries[i]?["sha256"] is JsonValue hv &&
+                           hv.TryGetValue<string>(out var hs) && hs.Length > 0
+                ? hs
+                : throw new InvalidOperationException("bad entry sha256");
+            var digest = await WriteAtomicallyAsync(pairs[i].Local, async output =>
             {
                 var remaining = size;
                 var buffer = new byte[1024 * 1024];
@@ -415,10 +648,7 @@ internal sealed class McpClient : IDisposable
                     await output.WriteAsync(buffer.AsMemory(0, read));
                     remaining -= read;
                 }
-            }
-            var digest = await Sha256Async(pairs[i].Local);
-            if (digest != entries[i]?["sha256"]?.GetValue<string>())
-                throw new InvalidOperationException($"sha256 mismatch: {pairs[i].Remote}");
+            }, expected);
             results.Add(new JsonObject
             {
                 ["path"] = pairs[i].Remote, ["local_path"] = pairs[i].Local,
@@ -438,8 +668,15 @@ internal sealed class McpClient : IDisposable
             if (one[0] == (byte)'\n') break;
             bytes.Add(one[0]);
         }
-        return JsonNode.Parse(Encoding.UTF8.GetString(bytes.ToArray())) as JsonObject
-            ?? throw new InvalidOperationException("bad manifest line");
+        try
+        {
+            return JsonNode.Parse(Encoding.UTF8.GetString(bytes.ToArray())) as JsonObject
+                ?? throw new InvalidOperationException("bad manifest line");
+        }
+        catch (JsonException)
+        {
+            throw new InvalidOperationException("bad manifest line");
+        }
     }
 }
 
@@ -483,16 +720,25 @@ internal static class MuseSurrogate
             body = DecodeChunked(body);
         if (status != 200)
             throw new InvalidOperationException($"Muse auth socket returned HTTP {status}");
-        var entries = (JsonNode.Parse(body) as JsonObject)?["credentials"] as JsonArray
+        JsonObject? root;
+        try { root = JsonNode.Parse(body) as JsonObject; }
+        catch (JsonException)
+        {
+            throw new InvalidOperationException("Muse auth socket response is not valid JSON");
+        }
+        var entries = root?["credentials"] as JsonArray
             ?? throw new InvalidOperationException("Muse auth socket response has no credentials array");
         foreach (var entry in entries)
         {
-            if (entry?["name"]?.GetValue<string>() != "access_token") continue;
-            var placement = entry["placement"]?.GetValue<string>();
+            var entryName = entry?["name"] is JsonValue nv && nv.TryGetValue<string>(out var n) ? n : null;
+            if (entryName != "access_token") continue;
+            var placement = entry?["placement"] is JsonValue pv && pv.TryGetValue<string>(out var pl)
+                ? pl : null;
             if (placement != "bearer_header")
                 throw new InvalidOperationException(
                     $"unsupported credential placement for muse-connector mode: {placement ?? "<none>"} (only bearer_header)");
-            var surrogate = entry["surrogate"]?.GetValue<string>()?.Trim() ?? "";
+            var surrogate = entry?["surrogate"] is JsonValue sv && sv.TryGetValue<string>(out var sg)
+                ? sg.Trim() : "";
             if (!surrogate.StartsWith("hsurr:", StringComparison.Ordinal))
                 throw new InvalidOperationException("Muse auth socket returned a non-surrogate value");
             return surrogate;
@@ -512,6 +758,8 @@ internal static class MuseSurrogate
             if (!int.TryParse(sizeText, System.Globalization.NumberStyles.HexNumber, null, out var size))
                 throw new InvalidOperationException("malformed chunked response from Muse auth socket");
             if (size == 0) break;
+            if (size < 0 || eol + 2 + size > body.Length)
+                throw new InvalidOperationException("malformed chunked response from Muse auth socket");
             result.Append(body.AsSpan(eol + 2, size));
             pos = eol + 2 + size + 2;
         }

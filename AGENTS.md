@@ -43,6 +43,9 @@
   header. The client never sees the real key and never caches or logs the surrogate.
   The timeout defaults to 300 seconds per request; change it with `--timeout-seconds`.
   Run examples live in the [README client section](README.md#client).
+  Client behavior cases are pinned by `tests/WindowsMcpClient.Tests` (net10.0,
+  black-box tests running the client against a stub HTTP server and a fake auth
+  socket). When changing the client, run these tests and update the cases with it.
   A `list-tools` call to the local server without a token returning HTTP 401 is the
   expected auth-boundary check; do not work around it by extracting the key from the config.
   All commands with authentication were verified against a test instance with a

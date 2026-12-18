@@ -155,6 +155,22 @@ client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<호스트>/m
   소켓이 없거나 자격 증명 배치가 Bearer 헤더가 아니면 명확한 오류로 실패합니다.
   프록시가 필요한 환경에서는 `--proxy <url>`(또는 환경 변수 `WINDOWS_MCP_PROXY`)로 줍니다.
 - 제한 시간은 요청마다 기본 300초이며 `--timeout-seconds <초>`로 바꿉니다.
+- 정의된 동작(2026-12-18 검사에서 확정, `tests/WindowsMcpClient.Tests`가 고정합니다):
+  알 수 없는 명령·옵션, 중복 옵션, 명령에 맞지 않는 옵션(`download`의 `--overwrite` 등)은
+  네트워크나 자격 증명 조회 전에 오류로 거부합니다.
+  같은 항목은 CLI 옵션이 설정 파일보다 우선합니다.
+  설정 파일이 깨졌거나 키·타입이 틀리면 파일 내용(토큰 포함 가능)을 출력하지 않고
+  위치만 알려 오류로 거부합니다.
+  빈 토큰은 없는 것으로 취급해 다음 경로로 넘어가고, 공백이 든 토큰은 거부합니다.
+  엔드포인트와 프록시는 사용자 정보·쿼리·프래그먼트 없는 절대 http/https URL이어야 합니다.
+  환경 변수 프록시는 자동으로 쓰지 않고 `--proxy`나 `WINDOWS_MCP_PROXY`로 명시한 것만 씁니다.
+  리다이렉트는 따라가지 않습니다.
+  로컬 입력 파일(인자·호출·목록 파일)은 서버에 붙기 전에 읽고 검증합니다.
+  목록 파일은 비어 있거나 `local_path`·`remote_path`가 중복되면 거부합니다.
+  다운로드는 임시 파일에 받아 sha256을 확인한 뒤에만 기존 파일을 교체하므로,
+  실패하거나 잘린 다운로드가 기존 파일을 파괴하지 않습니다.
+  서버가 오류 본문에 토큰을 되돌려 보내도 클라이언트 출력에서는 가려집니다.
+  클라이언트 테스트는 `dotnet run --project tests\WindowsMcpClient.Tests -c Release`로 실행합니다.
 
 ```cmd
 client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<호스트>/mcp call-tool --name <도구> --arguments-file <인자.json>
@@ -253,8 +269,6 @@ GUI에는 해시 도구를 넣지 않았습니다.
 leaf 규칙, 상속, 프리셋, 최종값 해석을 포함한 config 모델의 원본은 [config GUI 문서](GenDocs/windows-mcp-config-gui.ko.md)입니다.
 
 데스크톱 제어 소유권은 동의 카운트다운(기본 10초)과 오버레이 표시를 거치며, `Batch` 동안 유지되고 Ctrl+Alt+Shift+Backspace로 사용자가 되찾습니다.
-오버레이는 화면 가장자리에서 안쪽으로 옅어지는 글로우와 호흡하듯 밝기가 변하는 표시로, 상태는 색으로 구분합니다.
-AI가 제어 중일 때는 파랑, 동의·회수 대기 중일 때는 호박색이며, 캡처 플래시는 주황빨강 글로우로 따로 알립니다.
 
 ## GUI로 설정 파일을 생성합니다
 
@@ -272,6 +286,7 @@ Server 탭 변경은 서버 시작 때 읽으므로 재시작이 필요합니다
 
 ## 알려진 제한
 
+- 오버레이/캡처 플래시의 렌더링은 단순합니다.
 - Firefox IA2 DOM 폴백은 재현하지 않았습니다. Chromium 계열 DOM과
   UIA 트리는 제공합니다.
 - 퍼지 매칭(App 실행/전환, Process 목록)은 근사 구현이라 경계에서 다를 수 있습니다.

@@ -157,6 +157,23 @@ client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<host>/mcp li
   A missing socket or a non-Bearer credential placement fails with a clear error.
   Where a proxy is required, pass `--proxy <url>` (or env `WINDOWS_MCP_PROXY`).
 - The timeout defaults to 300 seconds per request; change it with `--timeout-seconds <seconds>`.
+- Defined behavior (fixed by the 2026-12-18 audit, pinned by `tests/WindowsMcpClient.Tests`):
+  unknown commands or options, duplicate options, and options that do not belong to the
+  command (such as `--overwrite` on `download`) are rejected before any network or
+  credential access. CLI options win over the config file for the same item.
+  A broken config file, unknown key, or wrong type is rejected with the location only;
+  file contents, which may hold the token, are never echoed.
+  An empty token counts as absent and falls through to the next path; a token containing
+  whitespace is rejected.
+  Endpoint and proxy must be absolute http/https URLs without user info, query, or fragment.
+  Environment proxy variables are not used implicitly; only `--proxy` or
+  `WINDOWS_MCP_PROXY` applies. Redirects are not followed.
+  Local input files (arguments, calls, manifest) are read and validated before connecting.
+  A manifest that is empty or duplicates `local_path`/`remote_path` is rejected.
+  Downloads land in a temporary file and replace the existing file only after the sha256
+  check, so a failed or truncated download never destroys the existing file.
+  If the server echoes the token in an error body, client output redacts it.
+  Run the client tests with `dotnet run --project tests\WindowsMcpClient.Tests -c Release`.
 
 ```cmd
 client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<host>/mcp call-tool --name <tool> --arguments-file <arguments.json>
