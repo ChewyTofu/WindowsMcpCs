@@ -1015,5 +1015,62 @@ public static class SystemTests
         }
         check("terminal mirror closes on shell exit", mirrorGone, "");
         terminals.Close(dying.Id);
+
+        // Orphan mirror cleanup: a viewer is an orphan only when
+        // its creating server is gone. The batch file name and the
+        // embedded server PID are parsed from the command line and
+        // the encoded follower script.
+        {
+            var script = "$serverPid = 4242\nwhile ($true) {}\n";
+            var encoded = Convert.ToBase64String(
+                System.Text.Encoding.Unicode.GetBytes(script));
+            var bat = "@echo off\r\ntitle x\r\n" +
+                $"powershell.exe -NoProfile -EncodedCommand {encoded}\r\n";
+            var cmdLine = "cmd.exe /k windows-mcp-terminal-" +
+                "abc123-0123456789abcdef.log.bat";
+            check("terminal orphan mirror bat name parsed",
+                TerminalSessions.MirrorBatFileName(cmdLine) ==
+                "windows-mcp-terminal-abc123-0123456789abcdef.log.bat",
+                "");
+            check("terminal orphan mirror server pid parsed",
+                TerminalSessions.MirrorServerPid(bat) == 4242, "");
+            check("terminal orphan mirror dead server is orphan",
+                TerminalSessions.IsOrphanMirror(
+                    cmdLine, bat, _ => false), "");
+            check("terminal orphan mirror live server kept",
+                !TerminalSessions.IsOrphanMirror(
+                    cmdLine, bat, _ => true), "");
+            check("terminal orphan mirror missing bat is orphan",
+                TerminalSessions.IsOrphanMirror(
+                    cmdLine, null, _ => true), "");
+            check("terminal orphan mirror unrelated cmd kept",
+                !TerminalSessions.IsOrphanMirror(
+                    "cmd.exe /k echo hi", bat, _ => false), "");
+        }
+
+        // Closing a session ends the viewer process itself, not
+        // just its status field: the /c console exits with the
+        // follower instead of lingering as an orphan window.
+        {
+            var watched = terminals.Open("cmd", null,
+                "test-mirror-close", true);
+            var viewerPid = TerminalSessions.Status(watched)
+                ["viewer_pid"]!.GetValue<int>();
+            terminals.Close(watched.Id);
+            var viewerGone = false;
+            for (var i = 0; i < 50 && !viewerGone; i++)
+            {
+                try
+                {
+                    using var proc = System.Diagnostics.Process
+                        .GetProcessById(viewerPid);
+                    viewerGone = proc.HasExited;
+                }
+                catch { viewerGone = true; }
+                if (!viewerGone) await Task.Delay(100);
+            }
+            check("terminal mirror viewer process exits on close",
+                viewerGone, $"viewer pid {viewerPid}");
+        }
     }
 }

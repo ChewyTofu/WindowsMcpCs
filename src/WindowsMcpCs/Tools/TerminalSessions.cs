@@ -410,8 +410,11 @@ internal sealed class TerminalSessions
                         "already exists with a different shell, cwd, " +
                         "or owner; use list to inspect it, a different " +
                         "name/owner for a separate session, or close it");
-                if (visibleValue && existing.Viewer == null)
+                if (visibleValue
+                    && (existing.Viewer == null
+                        || existing.Viewer.HasExited))
                 {
+                    CloseMirror(existing);
                     existing.Visible = true;
                     OpenMirror(existing);
                 }
@@ -530,8 +533,13 @@ internal sealed class TerminalSessions
             $"title {WindowTitle(session)}\r\n" +
             $"powershell.exe -NoProfile -EncodedCommand {encoded}\r\n",
             Encoding.ASCII);
+        // /c, never /k: the follower exits when the log is deleted
+        // or the server process dies, and the console window must
+        // close with it. /k kept the empty window alive forever,
+        // which is how orphan mirror windows accumulated across
+        // server restarts.
         session.Viewer = WinProcessLauncher.Start(
-            "cmd.exe", ["/k", Path.GetFileName(batPath)],
+            "cmd.exe", ["/c", Path.GetFileName(batPath)],
             cwd: Path.GetDirectoryName(batPath), newConsole: true,
             showNoActivate: true);
     }
@@ -1332,6 +1340,132 @@ internal sealed class TerminalSessions
             }
             session.MirrorPath = null;
         }
+    }
+
+    /// <summary>Extract the mirror batch file name from a viewer
+    /// command line, or null when the process is not a mirror
+    /// viewer. Viewers run
+    /// <c>cmd.exe /c|/k windows-mcp-terminal-&lt;id&gt;-&lt;guid&gt;.log.bat</c>
+    /// from the temp folder.</summary>
+    internal static string? MirrorBatFileName(string? commandLine)
+    {
+        if (string.IsNullOrEmpty(commandLine)) return null;
+        foreach (var token in commandLine.Split(
+                     [' ', '"'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var name = Path.GetFileName(token);
+            if (name.StartsWith("windows-mcp-terminal-",
+                    StringComparison.OrdinalIgnoreCase)
+                && name.EndsWith(".log.bat",
+                    StringComparison.OrdinalIgnoreCase))
+                return name;
+        }
+        return null;
+    }
+
+    /// <summary>Read the server PID embedded in a mirror batch
+    /// file's encoded follower script, or null when unreadable.
+    /// The follower script carries <c>$serverPid = &lt;pid&gt;</c> so
+    /// it can exit when its server dies; the same value tells a
+    /// later server whether the viewer is an orphan.</summary>
+    internal static int? MirrorServerPid(string? batText)
+    {
+        if (string.IsNullOrEmpty(batText)) return null;
+        const string marker = "-EncodedCommand ";
+        var at = batText.IndexOf(marker, StringComparison.Ordinal);
+        if (at < 0) return null;
+        var encoded = batText[(at + marker.Length)..]
+            .Split([' ', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .FirstOrDefault();
+        if (encoded == null) return null;
+        try
+        {
+            var script = Encoding.Unicode.GetString(
+                Convert.FromBase64String(encoded));
+            const string pidMarker = "$serverPid = ";
+            var pidAt = script.IndexOf(pidMarker,
+                StringComparison.Ordinal);
+            if (pidAt < 0) return null;
+            var digits = new string(script[(pidAt + pidMarker.Length)..]
+                .TakeWhile(char.IsDigit).ToArray());
+            return int.TryParse(digits, out var pid) ? pid : null;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>A mirror viewer is an orphan when its batch file is
+    /// gone or the server that created it is no longer running.
+    /// A viewer whose server is alive belongs to that server and
+    /// is never touched.</summary>
+    internal static bool IsOrphanMirror(
+        string? commandLine, string? batText, Func<int, bool> pidAlive)
+    {
+        if (MirrorBatFileName(commandLine) == null) return false;
+        var serverPid = MirrorServerPid(batText);
+        return serverPid == null || !pidAlive(serverPid.Value);
+    }
+
+    private static bool PidAlive(int pid)
+    {
+        if (pid == Environment.ProcessId) return true;
+        try
+        {
+            using var proc = System.Diagnostics.Process.GetProcessById(pid);
+            return !proc.HasExited;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Kill mirror viewers left behind by a previous
+    /// server (restart or force-kill) and delete their log/batch
+    /// files. Called once at serve startup, before any session of
+    /// this server exists; viewers of a still-running server are
+    /// kept. Returns how many orphans were removed.</summary>
+    public static int CleanupOrphanMirrors()
+    {
+        var removed = 0;
+        try
+        {
+            const string query =
+                "Get-CimInstance Win32_Process -Filter \"Name='cmd.exe'\" " +
+                "| Where-Object { $_.CommandLine -like " +
+                "'*windows-mcp-terminal-*.log.bat*' } " +
+                "| Select-Object ProcessId,CommandLine " +
+                "| ConvertTo-Json -Compress";
+            using var probe = WinProcessLauncher.Start(
+                "powershell.exe",
+                ["-NoProfile", "-Command", query],
+                stdin: StdInMode.DevNull, stdout: StdOutMode.Pipe,
+                stderr: StdErrMode.DevNull, noWindow: true);
+            var output = new StreamReader(probe.Stdout!).ReadToEnd();
+            if (!probe.Wait(30000)) return 0;
+            if (string.IsNullOrWhiteSpace(output)) return 0;
+            var parsed = JsonNode.Parse(output);
+            var rows = parsed is JsonArray array
+                ? array : new JsonArray(parsed);
+            foreach (var row in rows)
+            {
+                var pid = row?["ProcessId"]?.GetValue<int>() ?? 0;
+                var commandLine = row?["CommandLine"]?.GetValue<string>();
+                var batName = MirrorBatFileName(commandLine);
+                if (pid <= 0 || batName == null) continue;
+                var batPath = Path.Combine(Path.GetTempPath(), batName);
+                string? batText = null;
+                try { batText = File.ReadAllText(batPath); }
+                catch { /* missing batch file: orphan */ }
+                if (!IsOrphanMirror(commandLine, batText, PidAlive))
+                    continue;
+                TaskKillTree(pid);
+                var logPath = batPath[..^".bat".Length];
+                foreach (var file in new[] { logPath, batPath })
+                {
+                    try { File.Delete(file); } catch { }
+                }
+                removed++;
+            }
+        }
+        catch { /* startup cleanup is best-effort */ }
+        return removed;
     }
 
     /// <summary>Close every session (server shutdown): shells and

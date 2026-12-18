@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Server.Kestrel.Https;
 using WindowsMcpCs.Authorization;
 using WindowsMcpCs.Files;
 using WindowsMcpCs.Mcp;
+using WindowsMcpCs.Tools;
 
 namespace WindowsMcpCs;
 
@@ -509,6 +510,13 @@ public static class Program
         config.TrustedHosts = allowedHosts ?? [];
         config.Language = language;
 
+        // Remove mirror windows a previous server left behind
+        // (restart or force-kill) before this server opens any
+        // session of its own.
+        var orphans = TerminalSessions.CleanupOrphanMirrors();
+        if (orphans > 0)
+            ConsoleLog.Log("server",
+                $"removed {orphans} orphan terminal mirror window(s)");
         var dispatcher = new ToolDispatcher(config);
         try
         {

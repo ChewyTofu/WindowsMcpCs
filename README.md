@@ -272,6 +272,7 @@ So the following was changed:
   Sessions open a one-way mirror window by default so the person can watch, and `visible=false` opens no window.
   A subagent closes its own session when its work ends so no mirror window remains, while the main or user-check session stays open for reuse.
   The mirror title shows the session id, shell, cwd, and owner, and the window closes with the session on `close`, shell exit, and server shutdown.
+  If a force-killed server leaves mirror windows behind, the next server start removes those orphan windows automatically.
   Always `list` first and reuse a live session: `open` reuses by default (`reuse=true`), returning the live session with that name, or, unnamed, a live session with the same shell, cwd, owner, and visibility, so sessions and mirror windows do not pile up.
   Parallel agents pass distinct names or `owner` values to keep separate sessions, or `reuse=false` for a guaranteed fresh session.
   The interactive mode that shared a real console window was removed.

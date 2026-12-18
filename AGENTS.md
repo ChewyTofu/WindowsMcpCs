@@ -62,6 +62,7 @@
   In subagent parallelism, assign sessions per agent; sharing a session guarantees no order.
   Always `list` first and reuse a live session: `open` defaults to `reuse=true`, returning the live session with that name or the same shell/cwd/owner/visibility; keep per-agent separation with distinct names or `owner` values.
   The mirror title shows session id, shell, cwd, and owner, and the window closes with the session.
+  Orphan mirror windows from a force-killed server are removed at the next serve startup.
   Long waits are segmented, because VM background commands were observed killed at about 607 seconds.
   A long `Terminal` `run`/`result` step inside the client `batch` also gets segment renewal and paged-output assembly, with order preserved.
   A batch with an explicit `Batch` `timeout_seconds` or `max_text` cap keeps the one-request server `Batch` semantics and is not decomposed.
