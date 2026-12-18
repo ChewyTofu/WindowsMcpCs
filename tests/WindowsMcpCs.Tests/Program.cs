@@ -148,8 +148,8 @@ try
     Check("batch step2 skipped",
         results[2]!["status"]!.GetValue<string>() == "skipped");
 
-    // Terminal session keeps state; name IS the session_id (original
-    // Python tools/terminal.py semantics), duplicate running name errors.
+    // Terminal session keeps state; name IS the session_id, and open
+    // reuses a running session by default instead of piling up.
     var start = await dispatcher.CallAsync("Terminal", new JsonObject
     { ["mode"] = "open", ["shell"] = "cmd", ["name"] = "cs-test",
       ["visible"] = false });
@@ -159,8 +159,16 @@ try
     var dup = await dispatcher.CallAsync("Terminal", new JsonObject
     { ["mode"] = "open", ["shell"] = "cmd", ["name"] = "cs-test",
       ["visible"] = false });
-    Check("terminal duplicate name error",
-        dup.IsError && dup.PlainText().Contains("already running"), dup.PlainText());
+    Check("terminal duplicate name reuses",
+        !dup.IsError && dup.PlainText().Contains("\"reused\": true"),
+        dup.PlainText());
+    var dupNoReuse = await dispatcher.CallAsync("Terminal", new JsonObject
+    { ["mode"] = "open", ["shell"] = "cmd", ["name"] = "cs-test",
+      ["visible"] = false, ["reuse"] = false });
+    Check("terminal duplicate name reuse=false error",
+        dupNoReuse.IsError &&
+        dupNoReuse.PlainText().Contains("already running"),
+        dupNoReuse.PlainText());
     var unknown = await dispatcher.CallAsync("Terminal", new JsonObject
     { ["mode"] = "result", ["session_id"] = "no-such",
       ["timeout_seconds"] = 0.0 });
@@ -179,7 +187,8 @@ try
     });
     Check("terminal state kept", echo.PlainText().Contains("alive"), echo.PlainText());
     var unnamed = await dispatcher.CallAsync("Terminal", new JsonObject
-    { ["mode"] = "open", ["shell"] = "cmd", ["visible"] = false });
+    { ["mode"] = "open", ["shell"] = "cmd", ["visible"] = false,
+      ["owner"] = "unnamed-check" });
     var unnamedId = JsonNode.Parse(unnamed.PlainText())!["session_id"]!
         .GetValue<string>();
     Check("terminal unnamed id is 12 hex",

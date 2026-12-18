@@ -263,6 +263,9 @@ So the following was changed:
   Every sub-call goes through the same authorization, delay, and desktop-control checks as a separate call.
 - **Persistent terminal sessions `Terminal`**: a cmd/PowerShell process stays alive inside the server, so `cd`, environment variables, and long-running programs survive into later calls.
   Sessions open a one-way mirror window by default so the person can watch, and `visible=false` opens no window.
+  The mirror title shows the session id, shell, cwd, and owner, and the window closes with the session on `close`, shell exit, and server shutdown.
+  Always `list` first and reuse a live session: `open` reuses by default (`reuse=true`), returning the live session with that name, or, unnamed, a live session with the same shell, cwd, owner, and visibility, so sessions and mirror windows do not pile up.
+  Parallel agents pass distinct names or `owner` values to keep separate sessions, or `reuse=false` for a guaranteed fresh session.
   The interactive mode that shared a real console window was removed.
   Passing `window_mode="interactive"` returns a removed-feature error, and status results no longer carry `window_mode` or helper fields.
   `run` returns the output and `completed` when shell integration installed at session open (OSC 133 prompt signalling: a PowerShell prompt function, a cmd `PROMPT` string) reports completion.
@@ -312,7 +315,8 @@ So the following was changed:
 - **Desktop-control auto-release**: ownership ends as soon as the outer call ends.
   Inside a `Batch` it is held across the steps and released when the `Batch` call ends.
   The only user takeover is `Ctrl+Alt+Shift+Backspace`.
-  Mouse movement, buttons, and wheel input do not release it, mark the user state, or block the next acquisition.
+  Mouse movement, buttons, and wheel input, and general keyboard input, do not release it, mark the user state, or block the next acquisition.
+  Approving while typing during the consent countdown does not block acquisition either.
 - **Console logs**: tool calls, Batch steps, Terminal sessions, and file transfers are logged to the server console.
   Secret values are redacted.
 

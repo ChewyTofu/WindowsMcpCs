@@ -90,6 +90,8 @@ internal sealed class TerminalSessions
         public required string Id;
         public required string Shell;
         public string? Cwd;
+        public string? Owner;
+        public bool Reused;
         public required WinProcess Proc;
         public bool Visible;
         public WinProcess? Viewer;
@@ -331,14 +333,29 @@ internal sealed class TerminalSessions
     /// person at the PC can watch; visible=false hides the window.</summary>
     internal static bool ResolveVisible(bool? visible) => visible ?? true;
 
-    private static string WindowTitle(string sessionId)
+    internal static string WindowTitle(Session session)
     {
-        var title = $"Windows-MCP Terminal {sessionId} (mirror)";
-        return new string(title.Where(c => !"&|<>^%\"".Contains(c)).ToArray());
+        var cwd = session.Cwd ?? Environment.CurrentDirectory;
+        var owner = string.IsNullOrEmpty(session.Owner)
+            ? "" : $" owner={session.Owner}";
+        var title = $"Windows-MCP Terminal {session.Id} " +
+            $"[{session.Shell}] {cwd}{owner} (mirror)";
+        return new string(title.Where(c =>
+            !"&|<>^%\"\r\n".Contains(c)).ToArray());
     }
 
+    private static string NormalizeCwd(string? cwd)
+    {
+        var full = Path.GetFullPath(cwd ?? Environment.CurrentDirectory);
+        return full.TrimEnd(Path.DirectorySeparatorChar,
+            Path.AltDirectorySeparatorChar);
+    }
+
+    private static string? NormalizeOwner(string? owner) =>
+        string.IsNullOrWhiteSpace(owner) ? null : owner.Trim();
+
     public Session Open(string? shell, string? cwd, string? name,
-        bool? visible = null)
+        bool? visible = null, bool reuse = true, string? owner = null)
     {
         var shellKey = (string.IsNullOrEmpty(shell) ? "cmd" : shell)
             .Trim().ToLowerInvariant();
@@ -349,17 +366,61 @@ internal sealed class TerminalSessions
         if (cwd != null && !Directory.Exists(cwd))
             throw new ArgumentException($"cwd is not a directory: {cwd}");
         var visibleValue = ResolveVisible(visible);
-        var sessionId = (name ?? "").Trim();
-        if (sessionId.Length == 0)
-            sessionId = Guid.NewGuid().ToString("N")[..12];
+        var ownerValue = NormalizeOwner(owner);
+        var requestedId = (name ?? "").Trim();
+        var sessionId = requestedId.Length == 0
+            ? Guid.NewGuid().ToString("N")[..12] : requestedId;
 
         Session session;
         lock (_gate)
         {
-            if (_sessions.TryGetValue(sessionId, out var existing) &&
-                !existing.Proc.HasExited)
-                throw new ArgumentException(
-                    $"terminal session {PyText.Repr(sessionId ?? "")} is already running");
+            // Reuse is the default so repeated open calls do not pile
+            // up sessions and mirror windows. A named session reuses
+            // by id; an unnamed open reuses a live session with the
+            // same shell, cwd, owner, and visibility. Parallel agents
+            // keep separate sessions by passing distinct name/owner
+            // values (or reuse=false for a guaranteed fresh session).
+            Session? existing = null;
+            if (requestedId.Length > 0)
+                _sessions.TryGetValue(sessionId, out existing);
+            else if (reuse)
+                existing = _sessions.Values.FirstOrDefault(candidate =>
+                    !candidate.Closed && !candidate.Proc.HasExited
+                    && candidate.Shell == shellKey
+                    && NormalizeCwd(candidate.Cwd) == NormalizeCwd(cwd)
+                    && candidate.Owner == ownerValue
+                    && candidate.Visible == visibleValue);
+            if (existing != null && !existing.Closed
+                && !existing.Proc.HasExited)
+            {
+                if (!reuse)
+                    throw new ArgumentException(
+                        $"terminal session {PyText.Repr(existing.Id)} " +
+                        "is already running; pass reuse=true (the " +
+                        "default) to reuse it or close it first");
+                if (existing.Shell != shellKey
+                    || NormalizeCwd(existing.Cwd) != NormalizeCwd(cwd)
+                    || existing.Owner != ownerValue)
+                    throw new ArgumentException(
+                        $"terminal session {PyText.Repr(existing.Id)} " +
+                        "already exists with a different shell, cwd, " +
+                        "or owner; use list to inspect it, a different " +
+                        "name/owner for a separate session, or close it");
+                if (visibleValue && existing.Viewer == null)
+                {
+                    existing.Visible = true;
+                    OpenMirror(existing);
+                }
+                existing.Reused = true;
+                return existing;
+            }
+            if (existing != null)
+            {
+                // Dead session under the same name: its mirror window
+                // must not outlive it.
+                CloseMirror(existing);
+                _sessions.Remove(existing.Id);
+            }
             var (file, args) = shellKey == "powershell"
                 ? ("powershell.exe",
                    new[] { "-NoLogo", "-NoExit", "-NoProfile" })
@@ -371,7 +432,8 @@ internal sealed class TerminalSessions
             session = new Session
             {
                 Id = sessionId, Shell = shellKey, Cwd = cwd, Proc = proc,
-                Visible = visibleValue, BufferCap = BufferChars,
+                Owner = ownerValue, Visible = visibleValue,
+                BufferCap = BufferChars,
             };
             if (visibleValue)
             {
@@ -422,7 +484,10 @@ internal sealed class TerminalSessions
         var path = Path.Combine(Path.GetTempPath(),
             $"windows-mcp-terminal-{session.Id}-{Guid.NewGuid():N}.log");
         File.WriteAllText(path,
-            $"Windows-MCP Terminal session {session.Id} ({session.Shell})\n" +
+            $"Windows-MCP Terminal session {session.Id} ({session.Shell}) " +
+            $"cwd={session.Cwd ?? Environment.CurrentDirectory}" +
+            (session.Owner == null ? "" : $" owner={session.Owner}") +
+            "\n" +
             "Mirror window: commands and output appear here live.\n" +
             "Typing here does not reach the session; " +
             "closing this window only stops watching.\n",
@@ -433,9 +498,13 @@ internal sealed class TerminalSessions
         // the mirror console.
         var script =
             $"$path = {PowerShellRunner.PsQuote(path)}\n" +
+            $"$serverPid = {Environment.ProcessId}\n" +
             "$pos = 0\n" +
             "$out = [Console]::OpenStandardOutput()\n" +
             "while ($true) {\n" +
+            "  if (-not (Test-Path -LiteralPath $path)) { break }\n" +
+            "  if (-not (Get-Process -Id $serverPid " +
+            "-ErrorAction SilentlyContinue)) { break }\n" +
             "  try {\n" +
             "    $fs = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')\n" +
             "    try {\n" +
@@ -454,7 +523,7 @@ internal sealed class TerminalSessions
         File.WriteAllText(batPath,
             "@echo off\r\n" +
             "chcp 65001 >nul\r\n" +
-            $"title {WindowTitle(session.Id)}\r\n" +
+            $"title {WindowTitle(session)}\r\n" +
             $"powershell.exe -NoProfile -EncodedCommand {encoded}\r\n",
             Encoding.ASCII);
         session.Viewer = WinProcessLauncher.Start(
@@ -489,6 +558,9 @@ internal sealed class TerminalSessions
             }
             catch { }
             lock (session.Gate) session.ReaderDone = true;
+            // Shell exited: the mirror window closes with it instead
+            // of lingering as a dead watcher.
+            CloseMirror(session);
             session.NotifyChanged();
             try { stream.Dispose(); } catch { }
         }
@@ -540,6 +612,8 @@ internal sealed class TerminalSessions
             ["session_id"] = session.Id,
             ["shell"] = session.Shell,
             ["cwd"] = session.Cwd,
+            ["owner"] = session.Owner,
+            ["reused"] = session.Reused,
             ["pid"] = session.Proc.Pid,
             ["alive"] = exitCode == null,
             ["exit_code"] = exitCode == null
@@ -1063,10 +1137,29 @@ internal sealed class TerminalSessions
                 }
             }
         }
-        if (session.Viewer is { } viewer && !viewer.HasExited)
+        CloseMirror(session);
+        lock (_gate) _sessions.Remove(session.Id);
+        var result = Status(session);
+        result["closed"] = true;
+        proc.Dispose();
+        session.NotifyChanged();
+        return result;
+    }
+
+    /// <summary>Close the mirror window and delete its log files.
+    /// Idempotent; called on session close, shell exit, and server
+    /// shutdown so mirror windows never outlive their session.</summary>
+    internal static void CloseMirror(Session session)
+    {
+        if (session.Viewer is { } viewer)
         {
-            TaskKillTree(viewer.Pid);
-            if (!viewer.HasExited) viewer.Terminate();
+            if (!viewer.HasExited)
+            {
+                TaskKillTree(viewer.Pid);
+                if (!viewer.HasExited) viewer.Terminate();
+            }
+            session.Viewer = null;
+            viewer.Dispose();
         }
         if (session.MirrorPath != null)
         {
@@ -1081,13 +1174,18 @@ internal sealed class TerminalSessions
             }
             session.MirrorPath = null;
         }
-        lock (_gate) _sessions.Remove(session.Id);
-        var result = Status(session);
-        result["closed"] = true;
-        proc.Dispose();
-        session.Viewer?.Dispose();
-        session.NotifyChanged();
-        return result;
+    }
+
+    /// <summary>Close every session (server shutdown): shells and
+    /// mirror windows end together.</summary>
+    public void CloseAll()
+    {
+        List<string> ids;
+        lock (_gate) ids = _sessions.Keys.ToList();
+        foreach (var id in ids)
+        {
+            try { Close(id); } catch { /* shutdown best-effort */ }
+        }
     }
 
     private static void TaskKillTree(int pid)

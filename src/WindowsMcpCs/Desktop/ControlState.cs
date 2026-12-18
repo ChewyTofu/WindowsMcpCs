@@ -33,7 +33,7 @@ public class ControlPreemptedException : Exception
 /// <summary>
 /// A control call was refused before it started. Code is one of
 /// USER_CONTROL / TAKEOVER_PENDING / CONTROL_UNAVAILABLE /
-/// CONTROL_DENIED / PHYSICAL_INPUT_HELD; Status is the coordinator
+/// CONTROL_DENIED; Status is the coordinator
 /// status object. The dispatcher converts this to a structured error
 /// result {"code": ..., "status": ...}, as the original gate does.
 /// </summary>
@@ -67,17 +67,16 @@ internal sealed class ControlOptions
 /// States: disabled / unavailable / user / ready / ai /
 /// takeover_pending. AI ownership lasts until the outer call ends (a
 /// Batch lease holds it across steps), Ctrl+Alt+Shift+Backspace, or
-/// release=true. Mouse movement/buttons/wheel never take the desktop
-/// back, mark user activity, or block acquisition; the only user
-/// release is Ctrl+Alt+Shift+Backspace. Physical keyboard activity
-/// outside a lease marks the user state until idle, and while AI owns
-/// the desktop low-level hooks suppress physical input (injected
-/// input passes).
+/// release=true. Mouse movement/buttons/wheel and general keyboard
+/// input never take the desktop back, mark user activity, or block
+/// acquisition; the only user release is Ctrl+Alt+Shift+Backspace.
+/// While AI owns the desktop low-level hooks suppress physical input
+/// (injected input passes).
 /// Before a new control period a consent countdown may ask the person
-/// (default 10 s, 0 = off): Allow starts immediately with a 1 s grace,
-/// Deny/close refuses and does not ask again until idle, an unattended
-/// timeout allows, a timeout with input refuses. Consent persists until
-/// takeover. The blue overlay must acknowledge visibility before a lease
+/// (default 10 s, 0 = off): Allow starts immediately, Deny/close
+/// refuses and does not ask again until idle, and a timeout allows
+/// whether or not the person typed or moved the mouse meanwhile.
+/// Consent persists until takeover. The blue overlay must acknowledge visibility before a lease
 /// tool runs; overlay death invalidates the lease and fails open.
 ///
 /// Construction starts the coordinator (overlay, hooks, worker) like the
@@ -90,7 +89,6 @@ internal sealed class ControlOptions
 /// </summary>
 public sealed class ControlState : IDisposable
 {
-    private const double ConsentGraceSeconds = 1.0;
     private const double CallLeaseTimeoutSeconds = 30.0;
 
     private readonly object _gate = new();
@@ -105,10 +103,6 @@ public sealed class ControlState : IDisposable
     private bool _consented;
     // Refused, ignored while working, or took the desktop back: do not ask again until idle.
     private bool _declined;
-    private double _consentStarted;
-    // Keyboard input stamped before this moment is not user activity: inf
-    // while the prompt is open, then the moment the person allowed control.
-    private double _inputFloor;
     private string _state = "unavailable";
     private long _generation;
     private int _activeCalls;
@@ -116,10 +110,8 @@ public sealed class ControlState : IDisposable
     // Outer calls (Batch) holding ownership across their GUI sub-calls.
     private int _holdDepth;
     private double _lastUser;
-    private double _lastKeyboardEvent; // Written before hook events enter the queue.
     private bool _visualArmed;
     private bool _visualPaused;
-    private double _visualEventStamp;
     private readonly ConcurrentQueue<string> _events = new();
     private readonly ManualResetEventSlim _wakeWorker = new(false);
     private volatile bool _stop;
@@ -236,12 +228,6 @@ public sealed class ControlState : IDisposable
 
     private double Now() => _options.Clock?.Invoke() ?? ControlClock.NowSeconds;
 
-    private double LastKeyboardEvent
-    {
-        get => Volatile.Read(ref _lastKeyboardEvent);
-        set => Volatile.Write(ref _lastKeyboardEvent, value);
-    }
-
     private double Deadline
     {
         get => Volatile.Read(ref _deadline);
@@ -277,9 +263,8 @@ public sealed class ControlState : IDisposable
             : _fastTakeover ? "user"
             : _fastPending && _state == "ai" ? "takeover_pending"
             : _state;
-        var lastInput = Math.Max(_lastUser, LastKeyboardEvent);
         var wait = state == "user"
-            ? Math.Max(0.0, lastInput + IdleTimeoutSeconds - now)
+            ? Math.Max(0.0, _lastUser + IdleTimeoutSeconds - now)
             : 0.0;
         return new Snapshot(
             state, _generation, wait, Enabled, IdleTimeoutSeconds,
@@ -447,7 +432,6 @@ public sealed class ControlState : IDisposable
         _generation++;
         _visualArmed = state == "ai" && _overlay == null;
         _visualPaused = false;
-        _visualEventStamp = LastKeyboardEvent;
         if (state != "takeover_pending") _fastPending = false;
         _suppress = _visualArmed && !_emergency;
         if (_stop)
@@ -462,22 +446,12 @@ public sealed class ControlState : IDisposable
 
     private bool TickLocked(double now)
     {
-        // Zero means no input has been observed, even with a timeout
-        // longer than uptime.
-        var stamp = LastKeyboardEvent;
-        var recent = stamp > 0 && stamp > _inputFloor
-            && now - stamp < IdleTimeoutSeconds;
-        if (_state == "ready" && recent)
-        {
-            _lastUser = LastKeyboardEvent;
-            return SetLocked("user");
-        }
-        if (_state == "user"
-            && _pressed.IsEmpty
-            && now - Math.Max(_lastUser, LastKeyboardEvent) >= IdleTimeoutSeconds)
-        {
+        // General mouse/keyboard input is not ownership activity. The
+        // user state only follows the release chord, a consent refusal,
+        // or recovery, and it expires after the idle timeout measured
+        // from that event, however much the person keeps typing.
+        if (_state == "user" && now - _lastUser >= IdleTimeoutSeconds)
             return SetLocked("ready");
-        }
         if (_state == "ai"
             && _activeCalls > 0
             && _activeCallSince is { } since
@@ -502,9 +476,6 @@ public sealed class ControlState : IDisposable
             if (_consented || _declined || ConsentCountdownSeconds <= 0
                 || _state is not ("ready" or "user"))
                 return false;
-            // Moving the mouse to the prompt must not count as taking the desktop.
-            _inputFloor = double.PositiveInfinity;
-            _consentStarted = Now();
             return true;
         }
     }
@@ -516,17 +487,13 @@ public sealed class ControlState : IDisposable
         Snapshot result;
         lock (_gate)
         {
-            var touched = LastKeyboardEvent > _consentStarted;
-            var granted = answer == "allow" || (answer == "timeout" && !touched);
-            // Input that answered the prompt, or follows a click on Allow
-            // within the grace, is not a takeover. Input after an
-            // unattended countdown still is.
-            if (!granted) _inputFloor = 0.0;
-            else if (answer == "allow") _inputFloor = now + ConsentGraceSeconds;
-            else _inputFloor = now;
+            // Only the answer decides. Typing or moving the mouse while
+            // the countdown runs neither refuses consent nor blocks the
+            // lease that follows an Allow/timeout.
+            var granted = answer is "allow" or "timeout";
             if (granted && _state == "user")
                 changed = SetLocked("ready"); // The person handed it over.
-            else if (touched && !granted && _state == "ready")
+            else if (!granted && _state is "ready" or "user")
             {
                 _lastUser = now;
                 changed = SetLocked("user");
@@ -536,7 +503,7 @@ public sealed class ControlState : IDisposable
                 changed = false;
             }
             _consented = granted;
-            _declined = touched && !granted;
+            _declined = !granted;
             result = SnapshotLocked(now);
         }
         if (changed) Notify(result);
@@ -583,8 +550,6 @@ public sealed class ControlState : IDisposable
             answer = "error";
         }
         CloseConsent(answer);
-        // An ignored prompt that saw input returns timeout; BeginCall
-        // then reports USER_CONTROL.
         if (answer is not ("allow" or "timeout"))
         {
             throw new ControlDeniedException(
@@ -612,11 +577,6 @@ public sealed class ControlState : IDisposable
         lock (_gate)
         {
             changed = _emergency ? SetLocked("unavailable") : TickLocked(now);
-            if (!_pressed.IsEmpty)
-            {
-                throw new ControlDeniedException(
-                    "PHYSICAL_INPUT_HELD", SnapshotLocked(now).ToJson());
-            }
             if (_stop || _emergency || _fastTakeover || _fastPending
                 || _rotating || _visualPaused || _state is not ("ready" or "ai"))
             {
@@ -915,16 +875,13 @@ public sealed class ControlState : IDisposable
         lock (_gate)
         {
             if (_state != "ai" || _generation != generation || _visualPaused) return;
-            if (_stop
-                || LastKeyboardEvent != _visualEventStamp
-                || !_pressed.IsEmpty
-                || _fastTakeover || _fastPending || _emergency)
+            if (_stop || _fastTakeover || _fastPending || _emergency)
                 return;
             InputLedger.Enable();
             _visualArmed = true;
             Deadline = Now() + 1.0;
             _suppress = true;
-            if (_stop || LastKeyboardEvent != _visualEventStamp)
+            if (_stop)
             {
                 _suppress = false;
                 _visualArmed = false;
@@ -946,8 +903,7 @@ public sealed class ControlState : IDisposable
             _suppress = false;
             _visualArmed = false;
             _visualPaused = true;
-            _visualEventStamp = LastKeyboardEvent;
-            InputLedger.BlockNew();
+                InputLedger.BlockNew();
             return _generation;
         }
     }
@@ -1129,11 +1085,7 @@ public sealed class ControlState : IDisposable
             lock (_gate)
             {
                 var now = Now();
-                // A new server must not impose a cooldown without physical input.
-                var elapsed = now - LastKeyboardEvent;
-                var recentInput = LastKeyboardEvent > 0 && elapsed < IdleTimeoutSeconds;
-                if (recentInput) _lastUser = LastKeyboardEvent;
-                SetLocked(recentInput ? "user" : "ready");
+                SetLocked("ready");
                 result = SnapshotLocked(now);
             }
             InitNotified();
@@ -1333,15 +1285,6 @@ public sealed class ControlState : IDisposable
             else
             {
                 changed = TickLocked(now);
-                // Queued events carry no stamp; if the newest input
-                // predates the consent floor, so does every queued event.
-                var userInput = kind == "key" && LastKeyboardEvent >= _inputFloor;
-                if (userInput && _state == "ai" && !_visualArmed)
-                {
-                    // Physical input was delivered while the indicator was not armed.
-                    _lastUser = now;
-                    changed = SetLocked("user") || changed;
-                }
                 if (kind == "hotkey")
                 {
                     _lastUser = now;
@@ -1349,11 +1292,6 @@ public sealed class ControlState : IDisposable
                     // The takeover chord declines even if the call already ended.
                     _declined = true;
                     _fastTakeover = false;
-                }
-                else if (userInput && _state is "ready" or "user")
-                {
-                    _lastUser = now;
-                    changed = SetLocked("user") || changed;
                 }
             }
             result = SnapshotLocked(now);
@@ -1372,8 +1310,8 @@ public sealed class ControlState : IDisposable
     /// <summary>
     /// Core mouse-hook decision. Returns true to suppress. Mouse
     /// movement/buttons/wheel are not user activity for ownership:
-    /// they never stamp LastKeyboardEvent, so they cannot move the
-    /// state to user, refuse consent, or delay reacquisition. Buttons
+    /// they cannot move the state to user, refuse consent, or delay
+    /// reacquisition. Buttons
     /// are tracked only for delivered-input bookkeeping, and physical
     /// mouse input is swallowed while AI owns the desktop.
     /// </summary>
@@ -1407,7 +1345,6 @@ public sealed class ControlState : IDisposable
         if ((flags & 0x10) != 0) return false; // LLKHF_INJECTED: AI SendInput stays usable.
         try
         {
-            LastKeyboardEvent = Now();
             modeSwitch = KoreanImeVks.Contains(vk)
                 || (vk is >= 0xF0 and <= 0xF6
                     && NlsModeScancodes.Contains(scanCode)
@@ -1420,11 +1357,7 @@ public sealed class ControlState : IDisposable
             }
             if (_quarantine.ContainsKey(vk))
             {
-                if (!down)
-                {
-                    _quarantine.TryRemove(vk, out _);
-                    QueueEvent("key"); // Idle starts after the last chord key is released.
-                }
+                if (!down) _quarantine.TryRemove(vk, out _);
                 return true;
             }
             if (down && vk == 0x08 && !wasDown && !_fastTakeover && _suppress
@@ -1442,7 +1375,6 @@ public sealed class ControlState : IDisposable
                 QueueEvent("hotkey");
                 return true;
             }
-            QueueEvent("key");
             if (_suppress && !_emergency)
             {
                 if (Now() <= Deadline) return true;
@@ -1678,9 +1610,9 @@ public sealed class ControlState : IDisposable
         var due = healthDone.Value + HealthInterval();
         lock (_gate)
         {
-            if (_state == "user" && _pressed.IsEmpty)
+            if (_state == "user")
             {
-                var idleAt = Math.Max(_lastUser, LastKeyboardEvent) + IdleTimeoutSeconds;
+                var idleAt = _lastUser + IdleTimeoutSeconds;
                 if (idleAt > now) due = Math.Min(due, idleAt);
             }
         }
@@ -1822,14 +1754,13 @@ public sealed class ControlState : IDisposable
             if (!owner.Enabled
                 || (owner._state is not ("user" or "ready") && !idleAi)
                 || owner._emergency || owner._stop
-                || now - Math.Max(owner._lastUser, owner.LastKeyboardEvent)
-                    < owner.IdleTimeoutSeconds
+                || now - owner._lastUser < owner.IdleTimeoutSeconds
                 || (owner._pressed.IsEmpty && owner._mouseDown.IsEmpty))
                 return null;
             return (
                 owner._generation,
                 owner._lastUser,
-                owner.LastKeyboardEvent,
+                0.0,
                 owner._pressed.Keys.OrderBy(k => k).ToArray(),
                 owner._mouseDown.Keys.OrderBy(k => k).ToArray());
         }

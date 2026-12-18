@@ -18,6 +18,10 @@ internal sealed class SystemTools(ServerConfig config, ControlState control)
 {
     private readonly TerminalSessions _terminals = new();
 
+    /// <summary>Server shutdown: close every terminal session so
+    /// shells and mirror windows end together.</summary>
+    public void CloseTerminals() => _terminals.CloseAll();
+
     public ToolResult ControlStatus(JsonObject a)
     {
         if (Args.BoolOr(a, "release", false))
@@ -174,7 +178,8 @@ internal sealed class SystemTools(ServerConfig config, ControlState control)
                         "for the one-way mirror window (the default) or " +
                         "visible=false for no window");
                 var session = _terminals.Open(shell, Args.Str(a, "cwd"),
-                    Args.Str(a, "name"), Args.BoolOrNull(a, "visible"));
+                    Args.Str(a, "name"), Args.BoolOrNull(a, "visible"),
+                    Args.BoolOr(a, "reuse", true), Args.Str(a, "owner"));
                 return ToolResult.StructuredResult(
                     TerminalSessions.Status(session));
             }

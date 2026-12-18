@@ -547,7 +547,8 @@ public static class Program
 
         if (transport == "stdio")
         {
-            await RunStdioAsync(host2);
+            try { await RunStdioAsync(host2); }
+            finally { dispatcher.CloseTerminals(); }
             return 0;
         }
 
@@ -573,6 +574,8 @@ public static class Program
                 StringComparison.OrdinalIgnoreCase));
         var files = new FilesEndpoint(dispatcher.Gate, filesEnabled);
 
+        try
+        {
         await RunHttpAsync(new HttpServerOptions(
             Transport: transport,
             Host: host,
@@ -586,6 +589,8 @@ public static class Program
             SslCertFile: sslCertFile,
             SslKeyFile: sslKeyFile,
             Stateless: statelessHttp), host2, files);
+        }
+        finally { dispatcher.CloseTerminals(); }
         return 0;
     }
 

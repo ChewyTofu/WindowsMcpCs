@@ -897,13 +897,65 @@ public static class SystemTests
             try { File.Delete(counter); } catch { }
         }
 
-        // Command ending the shell completes with the shell exit code.
-        var dying = terminals.Open("cmd", null, "test-run-exit", false);
+        // Open reuses by default: named and unnamed same shell/cwd/
+        // owner return the live session instead of piling up mirror
+        // windows; distinct owner keeps a separate session, and
+        // reuse=false with a running name is an error.
+        {
+            var first = terminals.Open("cmd", null, "test-reuse",
+                false, owner: "agent-a");
+            var again = terminals.Open("cmd", null, "test-reuse",
+                false, owner: "agent-a");
+            check("terminal open named reuse",
+                ReferenceEquals(first, again) &&
+                TerminalSessions.Status(again)["reused"]!
+                    .GetValue<bool>() &&
+                TerminalSessions.Status(again)["owner"]!
+                    .GetValue<string>() == "agent-a", "");
+            var unnamed = terminals.Open("cmd", null, null, false,
+                owner: "agent-a");
+            check("terminal open unnamed reuse same owner",
+                ReferenceEquals(first, unnamed), "");
+            var separate = terminals.Open("cmd", null, null, false,
+                owner: "agent-b");
+            check("terminal open distinct owner separate",
+                !ReferenceEquals(first, separate), "");
+            var reuseRefused = false;
+            try
+            {
+                terminals.Open("cmd", null, "test-reuse", false,
+                    reuse: false, owner: "agent-a");
+            }
+            catch (ArgumentException) { reuseRefused = true; }
+            check("terminal open reuse=false running name error",
+                reuseRefused, "");
+            var title = TerminalSessions.WindowTitle(first);
+            check("terminal mirror title has id shell cwd owner",
+                title.Contains("test-reuse") && title.Contains("[cmd]") &&
+                title.Contains("owner=agent-a") &&
+                title.Contains("(mirror)"), title);
+            terminals.Close(first.Id);
+            terminals.Close(separate.Id);
+        }
+
+        // Command ending the shell completes with the shell exit code,
+        // and its mirror window closes with the shell.
+        var dying = terminals.Open("cmd", null, "test-run-exit", true);
+        check("terminal mirror viewer before exit",
+            TerminalSessions.Status(dying)["viewer_pid"] != null, "");
         var exited = await terminals.Run(dying.Id, "exit 3", 30);
         check("terminal run shell exit completes",
             (bool)exited["completed"]! &&
             (long)exited["command_exit_code"]! == 3,
             exited.ToJsonString());
+        var mirrorGone = false;
+        for (var i = 0; i < 50 && !mirrorGone; i++)
+        {
+            mirrorGone =
+                TerminalSessions.Status(dying)["viewer_pid"] == null;
+            if (!mirrorGone) await Task.Delay(100);
+        }
+        check("terminal mirror closes on shell exit", mirrorGone, "");
         terminals.Close(dying.Id);
     }
 }

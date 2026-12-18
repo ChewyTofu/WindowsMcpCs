@@ -55,11 +55,13 @@
   The one-shot `PowerShell` tool is the exception path, distinct from a session, used only when no state is needed such as checking a session problem's cause.
   The interactive real-console mode was removed; the default window is the one-way mirror, and `visible=false` opens no window.
   `run` returns with the output on the OSC 133 completion signal, so `result` is normally unnecessary.
-  On a lost response, do not re-send; recover with `wait` from the pre-run offset.
+  On a lost response, do not re-send; recover with `result` by command_id.
   If a server restart lost the session buffer, the result is unknown and is not re-executed automatically.
-  Sends on the same session are serialized; other sessions and other tools run in parallel.
+  Runs on the same session are serialized; other sessions and other tools run in parallel.
   Client parallelism is concurrent requests inside one process, and the result-file option is for large results.
   In subagent parallelism, assign sessions per agent; sharing a session guarantees no order.
+  Always `list` first and reuse a live session: `open` defaults to `reuse=true`, returning the live session with that name or the same shell/cwd/owner/visibility; keep per-agent separation with distinct names or `owner` values.
+  The mirror title shows session id, shell, cwd, and owner, and the window closes with the session.
   Long waits are segmented, because VM background commands were observed killed at about 607 seconds.
 - `tools/WindowsMcpConfigGui`: the config GUI.
 - `tests/WindowsMcpCs.Tests`: the test runner with no external packages.
@@ -90,7 +92,7 @@
   The config GUI runs as `muse` and must save the config, so read-only would block GUI saves.
 - The hash registry location is set in `[hash_id] registry_root` in the config.
 - Desktop control is released only immediately when the outer call ends, or by `Ctrl+Alt+Shift+Backspace`.
-  Do not record mouse movement, button, or wheel input as user activity that releases control or blocks the next acquisition.
+  Do not record mouse movement, button, or wheel input, or general keyboard input, as user activity that releases control or blocks the next acquisition.
 
 ## Upstream commit procedure
 

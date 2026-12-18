@@ -53,6 +53,10 @@ public sealed class ToolDispatcher
             StringComparer.OrdinalIgnoreCase);
     }
 
+    /// <summary>Server shutdown: close terminal sessions and their
+    /// mirror windows.</summary>
+    public void CloseTerminals() => _system?.CloseTerminals();
+
     public AuthorizationGate Gate => _gate;
     public ControlState Control => _control;
     private SystemTools System => _system ??= new SystemTools(_config, _control);

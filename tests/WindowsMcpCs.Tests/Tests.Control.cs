@@ -158,32 +158,43 @@ public static class ControlTests
                 await AcquireCode(h.Control) == "ok");
         }
 
-        // Physical key in ready -> user; idle timeout -> ready + event.
+        // General keyboard input never makes user or blocks acquisition:
+        // typing before, during, and between leases is not ownership
+        // activity, and a held key is not PHYSICAL_INPUT_HELD.
         {
             var h = new Harness(idle: 5, consent: 0);
-            var events = new List<string>();
-            h.Control.StateChanged += (name, _) => events.Add(name);
             h.TapKey(0x41);
-            Check("key makes user", h.State == "user");
-            var wait = h.Control.StatusJson()["wait_seconds"]!.GetValue<double>();
-            Check("wait_seconds counts down", wait is > 4.0 and <= 5.0, wait.ToString());
-            Check("user blocks without consent",
-                await AcquireCode(h.Control) == "USER_CONTROL");
-            h.Now += 5.0;
-            Check("idle returns ready", h.State == "ready");
-            Check("state events",
-                events.SequenceEqual(new[] { "USER_CONTROL", "AI_CONTROL_AVAILABLE" }),
-                string.Join(",", events));
+            Check("keyboard input stays ready", h.State == "ready");
+            h.Key(0x41, down: true); // key held across the acquire
+            using (var lease = await h.Control.AcquireAsync(needsControl: true))
+            {
+                Check("held key does not block acquire", h.State == "ai");
+                h.TapKey(0x42);
+                Check("still ai after keyboard input", h.State == "ai");
+                lease.Checkpoint();
+            }
+            Check("ready immediately after keyboard lease", h.State == "ready");
+            Check("keyboard does not delay reacquire",
+                await AcquireCode(h.Control) == "ok");
+            h.Key(0x41, down: false);
         }
 
         // Consent allow: persists until takeover; chord takes over.
         {
             var h = new Harness(idle: 5, consent: 10);
-            h.TapKey(0x41);
-            Check("consent user first", h.State == "user");
+            // Typing while approving must not refuse or block the lease.
+            h.Answer = _ =>
+            {
+                h.Control.SimulatePhysicalKey(0x41, true);
+                h.Control.SimulatePhysicalMouse(1, down: true);
+                return "allow";
+            };
             using (var lease = await h.Control.AcquireAsync(needsControl: true))
             {
-                Check("consent allow ai", h.State == "ai" && h.AskCount == 1);
+                Check("consent allow while typing ai",
+                    h.State == "ai" && h.AskCount == 1);
+                h.Control.SimulatePhysicalKey(0x41, false);
+                h.Control.SimulatePhysicalMouse(1, down: false);
                 // Mouse move/button and a plain key are suppressed, not takeover.
                 Check("mouse move suppressed",
                     h.Control.SimulatePhysicalMouse(0, down: false));
@@ -244,7 +255,6 @@ public static class ControlTests
         // Consent deny (with input) and timeout variants.
         {
             var h = new Harness(idle: 5, consent: 10);
-            h.TapKey(0x41);
             h.Answer = _ =>
             {
                 h.Now += 0.1;
@@ -260,29 +270,26 @@ public static class ControlTests
         }
         {
             var h = new Harness(idle: 5, consent: 10);
-            h.TapKey(0x41);
             h.Answer = _ => "timeout"; // unattended: nobody touched it
             Check("consent timeout no input allows",
                 await AcquireCode(h.Control) == "ok");
         }
         {
             var h = new Harness(idle: 5, consent: 10);
-            h.TapKey(0x41);
             h.Answer = _ =>
             {
                 h.Now += 0.1;
                 h.Control.SimulatePhysicalKey(0x42, true);
                 h.Control.SimulatePhysicalKey(0x42, false);
-                return "timeout"; // ignored while working: stays user
+                return "timeout"; // typing during countdown is not a refusal
             };
-            Check("consent timeout with input refuses",
-                await AcquireCode(h.Control) == "USER_CONTROL");
+            Check("consent timeout with keyboard input allows",
+                await AcquireCode(h.Control) == "ok");
         }
         {
             // Mouse input during the consent countdown is not a refusal:
             // an unattended timeout still allows.
             var h = new Harness(idle: 5, consent: 10);
-            h.TapKey(0x41);
             h.Answer = _ =>
             {
                 h.Now += 0.1;
@@ -296,20 +303,22 @@ public static class ControlTests
         }
         {
             var h = new Harness(idle: 5, consent: 10);
-            h.TapKey(0x41);
             h.Answer = _ => "error";
             Check("consent error unavailable",
                 await AcquireCode(h.Control) == "CONTROL_UNAVAILABLE");
         }
 
-        // Allow while a physical key is still held -> PHYSICAL_INPUT_HELD.
+        // Allow while a physical key and mouse button are held: the
+        // lease is granted; there is no PHYSICAL_INPUT_HELD path.
         {
             var h = new Harness(idle: 5, consent: 10);
             h.Key(0x41, down: true);
-            Check("held key user", h.State == "user");
-            Check("physical held blocks",
-                await AcquireCode(h.Control) == "PHYSICAL_INPUT_HELD");
+            h.Control.SimulatePhysicalMouse(1, down: true);
+            Check("held key and button stay ready", h.State == "ready");
+            Check("held input does not block consent acquire",
+                await AcquireCode(h.Control) == "ok");
             h.Key(0x41, down: false);
+            h.Control.SimulatePhysicalMouse(1, down: false);
         }
 
         // release=true stops the running call at its checkpoint, with steps.
