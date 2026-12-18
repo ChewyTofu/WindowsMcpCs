@@ -243,9 +243,12 @@ public sealed class ToolDispatcher
             return await InvokeToolAsync(tool, normalized, ct);
 
         // 4. Desktop ownership.
-        if (!_config.ControlEnabled)
+        if (!_config.ControlEnabled && tool != "Terminal")
         {
             // Explicit opt-out: keep calls serialized, without a lease.
+            // Terminal is exempt so a long send/wait never blocks other
+            // sessions or other tools; same-session sends serialize
+            // inside TerminalSessions instead.
             await _disabledControlLock.WaitAsync(ct);
             try
             {

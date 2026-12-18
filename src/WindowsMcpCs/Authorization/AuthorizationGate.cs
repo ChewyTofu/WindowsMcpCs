@@ -21,7 +21,7 @@ public sealed record AuthDecision(bool Allowed, bool NeedsControl,
 /// (tools/control_notifications.py ControlToolGate._authorize):
 /// leaf rules, allow/ask/deny, +control only for GUI calls, no rule =
 /// deny, ControlStatus and the Batch container always allowed (Batch
-/// steps are authorized individually), Terminal.start/send follow the
+/// steps are authorized individually), Terminal.open/run follow the
 /// PowerShell rule, ask shows a local approval prompt (click-only,
 /// close = deny, timeout per on_timeout), delay runs after approval,
 /// and while a prompt is open every other call except ControlStatus
@@ -52,7 +52,7 @@ public sealed class AuthorizationGate(ServerConfig config)
     public static string LeafFor(string tool, JsonObject args)
     {
         var mode = AuthorizationModel.ToolModeOf(tool, args);
-        if (tool is "Terminal" && mode is "start" or "send")
+        if (tool is "Terminal" && mode is "open" or "run")
             return "PowerShell";
         if (tool is "HashId" && mode is "update" or "define" or
             "substitute" or "assign" or "convert")

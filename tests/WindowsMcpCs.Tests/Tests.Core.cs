@@ -311,8 +311,8 @@ public static class CoreTests
             terminalDefault.ToolMode == "list");
         var terminalStart = AuthorizationModel.Resolve(
             config.Authorization!, "Terminal",
-            new JsonObject { ["mode"] = "start" });
-        Check("auth Terminal.start follows PowerShell",
+            new JsonObject { ["mode"] = "open" });
+        Check("auth Terminal.open follows PowerShell",
             terminalStart.Action == "ask" &&
             terminalStart.MatchedRule == "PowerShell");
         var badMode = AuthorizationModel.Resolve(config.Authorization!,
@@ -324,13 +324,13 @@ public static class CoreTests
         Check("auth unknown tool denied with control",
             unknown.Action == "deny" && unknown.RequireDesktopControl);
 
-        // Legacy Terminal.start rule only when no PowerShell rule.
+        // Legacy Terminal.open rule only when no PowerShell rule.
         var legacy = AuthConfig(dir, "auth2.toml", """
-            "Terminal.start" = "allow"
+            "Terminal.open" = "allow"
             """);
-        Check("auth legacy Terminal.start honoured",
+        Check("auth legacy Terminal.open honoured",
             AuthorizationModel.Resolve(legacy.Authorization!, "Terminal",
-                new JsonObject { ["mode"] = "start" }).Action == "allow");
+                new JsonObject { ["mode"] = "open" }).Action == "allow");
 
         // Gate: structured denial, delay after allow, HashId reads.
         var gateConfig = AuthConfig(dir, "auth3.toml", """

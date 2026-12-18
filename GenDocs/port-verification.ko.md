@@ -40,21 +40,22 @@ upstream 반영, 도구·모드 추가, 권한·config 구조 변경 뒤에 전�
   기본값은 첫 실패에서 중단(`skipped`, `stopped_at`)이며, 계속 실행은 `stop_on_error=false`를 명시할 때만 합니다.
   `expect` 문자열·필드 경로·`{contains, fields}` 검사의 불일치는 `EXPECT_MISMATCH`입니다.
   `timeout_seconds`는 승인 대기·지연·화면 조작권 대기를 포함한 묶음 전체를 제한합니다.
-  초과 시 종료 가능한 작업(`PowerShell` 프로세스, `Terminal.send` 세션)은 실제로 종료하고 확인한 뒤 보고합니다.
+  초과 시 종료 가능한 작업(`PowerShell` 프로세스, `Terminal.run` 세션)은 실제로 종료하고 확인한 뒤 보고합니다.
   종료할 수 없는 인프로세스 작업은 `termination`에 `killed=false`, `still_running=true`로 명시합니다.
   열려 있는 승인 창은 시간 제한으로 닫히지 않으며, 그 하위 호출은 실행되지 않습니다.
   텍스트 결과에는 기본 크기 제한이 없고, `max_text_chars_per_call`·`max_total_text_chars`를 준 경우에만 잘리며 `truncated`로 표시됩니다.
   이미지·오디오 페이로드는 `include_binary_payloads=true`를 준 경우에만 데이터까지 포함합니다.
 - 명령 실행은 하나의 권한입니다.
-  `Terminal.start`와 `Terminal.send`는 별도 규칙 없이 `PowerShell` 규칙을 따릅니다.
-  구형 `Terminal.start`/`Terminal.send` 규칙은 `PowerShell` 규칙이 없을 때만 적용되고, GUI에서는 `PowerShell` 규칙으로 합쳐집니다.
-  안전 프리셋에서 `Terminal.read`·`Terminal.status`·`Terminal.list`는 `allow`, `Terminal.close`는 `ask`입니다.
+  `Terminal.open`와 `Terminal.run`는 별도 규칙 없이 `PowerShell` 규칙을 따릅니다.
+  구형 `Terminal.open`/`Terminal.run` 규칙은 `PowerShell` 규칙이 없을 때만 적용되고, GUI에서는 `PowerShell` 규칙으로 합쳐집니다.
+  안전 프리셋에서 `Terminal.result`·`Terminal.result`·`Terminal.list`·`Terminal.list`는 `allow`, `Terminal.close`는 `ask`입니다.
 - `Terminal` 세션은 `cd`와 환경변수를 다음 호출까지 유지합니다.
   셸을 지정하지 않으면 `[terminal] default_shell`(기본값 `cmd`)을 쓰며, GUI Server 탭에서 바꿀 수 있고 다음 세션부터 재시작 없이 적용됩니다.
-  `visible=true` 미러 창은 한 방향입니다.
+  세션은 기본으로 한 방향 미러 창을 열고, `visible=false`면 창이 없습니다.
   창 입력은 세션에 전달되지 않고, 창을 닫아도 세션은 계속되며, `close`가 세션과 미러 창을 함께 종료합니다.
-  `window_mode="interactive"`는 셸 자체의 실제 콘솔 창이라 사람이 같은 셸에 명령을 칠 수 있고, 에이전트 명령·출력·에러가 창과 세션 버퍼 양쪽에 뜹니다.
-  interactive 창을 닫으면 셸이 끝나고, mirror 창을 닫으면 보기만 멈춥니다.
+  interactive 실제 콘솔 모드는 제거됐고 `window_mode="interactive"`는 오류입니다.
+  `run`는 완료 신호에서 출력과 함께 돌아오고, `result`는 재실행 없이 오프셋부터 완료를 회수합니다.
+  같은 세션 `run`는 직렬화되고 다른 세션과 다른 도구는 긴 `run` 중에도 병렬 처리됩니다.
 - `/files` GET은 `FileSystem.read`, PUT은 `FileSystem.write` 권한을 따릅니다.
   overwrite는 명시하지 않으면 거부되고, SHA-256이 맞지 않으면 실패하며, 부모 폴더가 없으면 만들지 않습니다.
   묶음 전송은 1~200개 파일까지이며, 호출 형식의 원본은 [README](../README.ko.md)입니다.
@@ -67,7 +68,7 @@ upstream 반영, 도구·모드 추가, 권한·config 구조 변경 뒤에 전�
   색상은 stderr가 터미널일 때만 켜지고 `NO_COLOR`·`TERM=dumb`이면 꺼지며 `FORCE_COLOR`이면 강제됩니다.
   `Batch`와 `/files` 묶음은 박스 테두리와 묶음 ID·단계 번호로 표시됩니다.
 - GUI 권한 탭 그룹 구성의 원본은 [config GUI 문서](windows-mcp-config-gui.ko.md)입니다.
-  명령 실행은 `PowerShell / Terminal.start/send` 한 행뿐이고, `Batch` 행은 없으며 `ControlStatus` 행은 읽기 전용입니다.
+  명령 실행은 `PowerShell / Terminal.open/run` 한 행뿐이고, `Batch` 행은 없으며 `ControlStatus` 행은 읽기 전용입니다.
 - GUI 저장은 알 수 없는 섹션·키와 auth key를 보존하고, 기존 파일을 백업한 뒤 원자적으로 교체합니다.
   실제 config를 통째로 다시 쓰지 않으며, 바꾸라고 한 키만 바꿉니다.
 - 백그라운드 실행은 기본값 `false`입니다.
@@ -102,7 +103,7 @@ upstream 변경을 반영했으면 그 변경이 요구하는 동작을 테스�
 - `tools/list`에 의도한 도구만 있고, 제외한 `Registry`·`Process`가 없는지 확인합니다.
   `Batch`, `Terminal`, `HashId`가 목록에 있는지도 확인합니다.
 - `Batch` 순서 실행, 첫 실패 중단, `expect` 불일치 중단, 전체 시간 제한 시 종료 보고를 확인합니다.
-- `Terminal` 세션의 `cd`·환경변수 유지, 기본 셸, `visible` 미러 창과 `window_mode="interactive"` 실제 셸 창, `close`를 확인합니다.
+- `Terminal` 세션의 `cd`·환경변수 유지, 기본 셸, 기본 미러 창과 `visible=false` 숨김, `run` 완료 반환, `result` 복구, `close`를 확인합니다.
 - `Screenshot` schema에 창 선택 인자가 있는지 확인합니다.
   가려진 창 캡처와 최소화된 창 오류도 확인합니다.
 - `ControlStatus`로 제어 상태와 idle timeout을 확인합니다.

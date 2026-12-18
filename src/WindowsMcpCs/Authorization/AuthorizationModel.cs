@@ -98,7 +98,7 @@ public static partial class AuthorizationModel
                 ["read", "write", "copy", "move", "delete", "list", "search", "info"],
             ["Process"] = ["list", "kill"],
             ["Registry"] = ["get", "set", "delete", "list"],
-            ["Terminal"] = ["start", "send", "read", "status", "list", "close"],
+            ["Terminal"] = ["open", "list", "run", "result", "close"],
             // C#-only HashId tool: commands are modes for validation;
             // write commands authorize as FileSystem.write (below).
             ["HashId"] =
@@ -136,15 +136,15 @@ public static partial class AuthorizationModel
         [("App", "resize"), ("App", "switch")];
 
     /// <summary>Rule aliases: command execution is one permission
-    /// (Terminal.start/send follow PowerShell, see py), and HashId
+    /// (Terminal.open/run follow PowerShell, see py), and HashId
     /// write commands are file writes, so they follow the
     /// FileSystem.write rule instead of a separate HashId.* leaf.
     /// HashId read commands need no rule (gate exemption).</summary>
     public static readonly Dictionary<string, string> RuleAliases =
         new(StringComparer.Ordinal)
         {
-            ["Terminal.start"] = "PowerShell",
-            ["Terminal.send"] = "PowerShell",
+            ["Terminal.open"] = "PowerShell",
+            ["Terminal.run"] = "PowerShell",
             ["HashId.update"] = "FileSystem.write",
             ["HashId.define"] = "FileSystem.write",
             ["HashId.substitute"] = "FileSystem.write",
@@ -443,7 +443,7 @@ public static partial class AuthorizationModel
         var candidates = Collect(alias ?? key);
         if (alias != null && candidates.Count == 0 &&
             tool == "Terminal")
-            candidates = Collect(key); // legacy Terminal.start/send only
+            candidates = Collect(key); // legacy Terminal.open/run only
 
         if (candidates.Count == 0)
             return Deny(

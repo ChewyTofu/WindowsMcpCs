@@ -46,8 +46,7 @@ try
         [authorization.modes.Development.tools]
         PowerShell = "allow"
         WaitFor = "allow"
-        "Terminal.status" = "allow"
-        "Terminal.read" = "allow"
+        "Terminal.result" = "allow"
         "Terminal.list" = "allow"
         """);
     var config = ServerConfig.Load(configPath);
@@ -63,7 +62,7 @@ try
         gate.Authorize("Click", new JsonObject()) is { Allowed: true, NeedsControl: true });
     Check("gate no-rule deny", !gate.Authorize("Scrape", new JsonObject()).Allowed);
     Check("gate terminal follows powershell",
-        gate.Authorize("Terminal", new JsonObject { ["mode"] = "start" }).Allowed);
+        gate.Authorize("Terminal", new JsonObject { ["mode"] = "open" }).Allowed);
     Check("gate hashid read exempt",
         gate.Authorize("HashId", new JsonObject { ["command"] = "check" }).Allowed);
     Check("gate hashid write denied without FileSystem.write",
@@ -71,6 +70,8 @@ try
     Check("leaf hashid write is filesystem write",
         AuthorizationGate.LeafFor("HashId",
             new JsonObject { ["command"] = "update" }) == "FileSystem.write");
+    Check("gate terminal result allowed by its rule",
+        gate.Authorize("Terminal", new JsonObject { ["mode"] = "result" }).Allowed);
     Check("leaf filesystem", AuthorizationGate.LeafFor("FileSystem",
         new JsonObject { ["mode"] = "write" }) == "FileSystem.write");
 
@@ -150,216 +151,128 @@ try
     // Terminal session keeps state; name IS the session_id (original
     // Python tools/terminal.py semantics), duplicate running name errors.
     var start = await dispatcher.CallAsync("Terminal", new JsonObject
-    { ["mode"] = "start", ["shell"] = "cmd", ["name"] = "cs-test" });
+    { ["mode"] = "open", ["shell"] = "cmd", ["name"] = "cs-test",
+      ["visible"] = false });
     var sessionId = JsonNode.Parse(start.PlainText())!["session_id"]!
         .GetValue<string>();
     Check("terminal name is session_id", sessionId == "cs-test", start.PlainText());
     var dup = await dispatcher.CallAsync("Terminal", new JsonObject
-    { ["mode"] = "start", ["shell"] = "cmd", ["name"] = "cs-test" });
+    { ["mode"] = "open", ["shell"] = "cmd", ["name"] = "cs-test",
+      ["visible"] = false });
     Check("terminal duplicate name error",
         dup.IsError && dup.PlainText().Contains("already running"), dup.PlainText());
     var unknown = await dispatcher.CallAsync("Terminal", new JsonObject
-    { ["mode"] = "status", ["session_id"] = "no-such" });
+    { ["mode"] = "result", ["session_id"] = "no-such",
+      ["timeout_seconds"] = 0.0 });
     Check("terminal unknown session error",
         unknown.IsError && unknown.PlainText().Contains("no terminal session"),
         unknown.PlainText());
     await dispatcher.CallAsync("Terminal", new JsonObject
     {
-        ["mode"] = "send", ["session_id"] = sessionId,
+        ["mode"] = "run", ["session_id"] = sessionId,
         ["command"] = "set WMCS_TEST=alive", ["wait_seconds"] = 0.5,
     });
     var echo = await dispatcher.CallAsync("Terminal", new JsonObject
     {
-        ["mode"] = "send", ["session_id"] = sessionId,
+        ["mode"] = "run", ["session_id"] = sessionId,
         ["command"] = "echo %WMCS_TEST%", ["wait_seconds"] = 0.5,
     });
     Check("terminal state kept", echo.PlainText().Contains("alive"), echo.PlainText());
     var unnamed = await dispatcher.CallAsync("Terminal", new JsonObject
-    { ["mode"] = "start", ["shell"] = "cmd" });
+    { ["mode"] = "open", ["shell"] = "cmd", ["visible"] = false });
     var unnamedId = JsonNode.Parse(unnamed.PlainText())!["session_id"]!
         .GetValue<string>();
     Check("terminal unnamed id is 12 hex",
         System.Text.RegularExpressions.Regex.IsMatch(unnamedId, "^[0-9a-f]{12}$"),
         unnamed.PlainText());
 
-    // window_mode='interactive' alone implies visible=true; explicit
-    // visible=false + interactive conflicts. Resolution is checked
-    // directly so no real console window opens in tests.
-    var conflict = await dispatcher.CallAsync("Terminal", new JsonObject
+    // Interactive sessions were removed (breaking change): the old
+    // window_mode='interactive' is a clear error, the default window
+    // is the visible one-way mirror, and status carries no helper
+    // fields. These replace the removed interactive/helper cases.
+    var interactiveRejected = await dispatcher.CallAsync("Terminal",
+        new JsonObject
+        {
+            ["mode"] = "open", ["shell"] = "cmd",
+            ["name"] = "cs-interactive-rejected",
+            ["window_mode"] = "interactive",
+        });
+    Check("terminal interactive window_mode removed",
+        interactiveRejected.IsError &&
+        interactiveRejected.PlainText().Contains("interactive") &&
+        interactiveRejected.PlainText().Contains("removed"),
+        interactiveRejected.PlainText());
+    var defaultStart = await dispatcher.CallAsync("Terminal", new JsonObject
     {
-        ["mode"] = "start", ["shell"] = "cmd", ["name"] = "cs-conflict",
-        ["visible"] = false, ["window_mode"] = "interactive",
+        ["mode"] = "open", ["shell"] = "cmd", ["name"] = "cs-default-mirror",
     });
-    Check("terminal interactive + visible=false conflicts",
-        conflict.IsError && conflict.PlainText().Contains("conflicts with visible=false"),
-        conflict.PlainText());
-    Check("terminal interactive implies visible",
-        TerminalSessions.ResolveVisible("interactive", null));
-    Check("terminal mirror omitted visible stays hidden",
-        !TerminalSessions.ResolveVisible("mirror", null));
-    Check("terminal mirror visible=true stays visible",
-        TerminalSessions.ResolveVisible("mirror", true));
+    var defaultStatus = JsonNode.Parse(defaultStart.PlainText())!;
+    Check("terminal default visible mirror, no helper fields",
+        defaultStatus["visible"]!.GetValue<bool>() &&
+        defaultStatus["viewer_pid"] != null &&
+        defaultStatus["window_mode"] == null &&
+        defaultStatus["helper_pid"] == null &&
+        defaultStatus["helper_alive"] == null,
+        defaultStart.PlainText());
+    await dispatcher.CallAsync("Terminal", new JsonObject
+    { ["mode"] = "close", ["session_id"] = "cs-default-mirror" });
     var mirrorStart = await dispatcher.CallAsync("Terminal", new JsonObject
     {
-        ["mode"] = "start", ["shell"] = "cmd", ["name"] = "cs-mirror-check",
-        ["window_mode"] = "mirror",
+        ["mode"] = "open", ["shell"] = "cmd", ["name"] = "cs-mirror-check",
+        ["visible"] = false, ["window_mode"] = "mirror",
     });
     var mirrorStatus = JsonNode.Parse(mirrorStart.PlainText())!;
-    Check("terminal mirror without visible stays hidden",
-        mirrorStatus["visible"]!.GetValue<bool>() == false &&
-        mirrorStatus["window_mode"]!.GetValue<string>() == "mirror",
+    Check("terminal mirror compat arg, visible=false hidden",
+        mirrorStatus["visible"]!.GetValue<bool>() == false,
         mirrorStart.PlainText());
+
+    // A long send on one session blocks neither another session nor
+    // another tool; the other calls finish first.
+    var parallelStart = await dispatcher.CallAsync("Terminal", new JsonObject
+    {
+        ["mode"] = "open", ["shell"] = "cmd", ["name"] = "cs-parallel",
+        ["visible"] = false,
+    });
+    Check("terminal parallel session open", !parallelStart.IsError,
+        parallelStart.PlainText());
+    var longSendTask = dispatcher.CallAsync("Terminal", new JsonObject
+    {
+        ["mode"] = "run", ["session_id"] = sessionId,
+        ["command"] = "ping -n 4 127.0.0.1 >nul & echo dispatcher-long-done",
+        ["timeout_seconds"] = 30.0,
+    });
+    var otherSend = await dispatcher.CallAsync("Terminal", new JsonObject
+    {
+        ["mode"] = "run", ["session_id"] = "cs-parallel",
+        ["command"] = "echo dispatcher-other-done",
+        ["timeout_seconds"] = 30.0,
+    });
+    var otherTool = await dispatcher.CallAsync("FileSystem", new JsonObject
+    { ["mode"] = "read", ["path"] = file });
+    Check("terminal long send blocks neither session nor tool",
+        !otherSend.IsError &&
+        otherSend.PlainText().Contains("dispatcher-other-done") &&
+        !otherTool.IsError && !longSendTask.IsCompleted,
+        otherSend.PlainText());
+    var longSend = await longSendTask;
+    Check("terminal long send eventually completes",
+        !longSend.IsError &&
+        longSend.PlainText().Contains("dispatcher-long-done"),
+        longSend.PlainText());
+    // wait mode through the dispatcher recovers a past completion.
+    var waitResult = await dispatcher.CallAsync("Terminal", new JsonObject
+    {
+        ["mode"] = "result", ["session_id"] = sessionId,
+        ["offset"] = 0, ["timeout_seconds"] = 0.0,
+    });
+    Check("terminal result mode through dispatcher",
+        !waitResult.IsError &&
+        waitResult.PlainText().Contains("\"completed\": true"),
+        waitResult.PlainText());
+    await dispatcher.CallAsync("Terminal", new JsonObject
+    { ["mode"] = "close", ["session_id"] = "cs-parallel" });
     await dispatcher.CallAsync("Terminal", new JsonObject
     { ["mode"] = "close", ["session_id"] = "cs-mirror-check" });
-
-    // Interactive session: send must reach the shell through the console
-    // helper (regression: helper died at startup, send got
-    // 'The pipe is being closed.').
-    var interactiveStart = await dispatcher.CallAsync("Terminal", new JsonObject
-    {
-        ["mode"] = "start", ["shell"] = "cmd", ["name"] = "cs-interactive-check",
-        ["window_mode"] = "interactive",
-    });
-    Check("terminal interactive start ok", !interactiveStart.IsError,
-        interactiveStart.PlainText());
-    await Task.Delay(1500);
-    var interactiveSend = await dispatcher.CallAsync("Terminal", new JsonObject
-    {
-        ["mode"] = "send", ["session_id"] = "cs-interactive-check",
-        ["command"] = "echo INTERACTIVE_ALIVE", ["wait_seconds"] = 3.0,
-    });
-    Check("terminal interactive send reaches shell",
-        !interactiveSend.IsError &&
-        interactiveSend.PlainText().Contains("INTERACTIVE_ALIVE"),
-        interactiveSend.PlainText());
-
-    // Simulate the person typing "df" on the prompt without Enter,
-    // then send: every injection flushes queued keys and clears the
-    // prompt line first, so the command must not become "dfecho".
-    var shellPid = JsonNode.Parse(interactiveStart.PlainText())!["pid"]!
-        .GetValue<int>();
-    var typeScript = $$"""
-        $src = @'
-        using System;
-        using System.Runtime.InteropServices;
-        public static class Typer
-        {
-            [DllImport("kernel32.dll")] static extern bool FreeConsole();
-            [DllImport("kernel32.dll", SetLastError = true)]
-            static extern bool AttachConsole(uint pid);
-            [DllImport("kernel32.dll", CharSet = CharSet.Unicode,
-                SetLastError = true)]
-            static extern IntPtr CreateFileW(string name, uint access,
-                uint share, IntPtr sec, uint disp, uint flags, IntPtr tmpl);
-            [StructLayout(LayoutKind.Explicit)]
-            struct InputRecord
-            {
-                [FieldOffset(0)] public ushort EventType;
-                [FieldOffset(4)] public int KeyDown;
-                [FieldOffset(8)] public ushort Repeat;
-                [FieldOffset(10)] public ushort Vk;
-                [FieldOffset(12)] public ushort Scan;
-                [FieldOffset(14)] public char UnicodeChar;
-                [FieldOffset(16)] public uint Control;
-            }
-            [DllImport("kernel32.dll", SetLastError = true)]
-            static extern bool WriteConsoleInputW(IntPtr handle,
-                InputRecord[] records, uint len, out uint written);
-            public static int Run(int pid, string text)
-            {
-                FreeConsole();
-                if (!AttachConsole((uint)pid)) return 1;
-                var hin = CreateFileW("CONIN$", 0xC0000000, 3,
-                    IntPtr.Zero, 3, 0, IntPtr.Zero);
-                var records = new InputRecord[text.Length * 2];
-                var i = 0;
-                foreach (var ch in text)
-                    foreach (var down in new[] { true, false })
-                        records[i++] = new InputRecord
-                        {
-                            EventType = 1, KeyDown = down ? 1 : 0,
-                            Repeat = 1, UnicodeChar = ch,
-                        };
-                uint written;
-                return WriteConsoleInputW(hin, records,
-                    (uint)records.Length, out written) ? 0 : 2;
-            }
-        }
-        '@
-        Add-Type -TypeDefinition $src
-        exit [Typer]::Run({{shellPid}}, 'df')
-        """;
-    var typer = Process.Start(new ProcessStartInfo(
-        Path.Combine(Environment.GetEnvironmentVariable("SystemRoot")
-            ?? @"C:\Windows", "System32", "WindowsPowerShell", "v1.0",
-            "powershell.exe"),
-        "-NoProfile -EncodedCommand " + Convert.ToBase64String(
-            Encoding.Unicode.GetBytes(typeScript)))
-    { UseShellExecute = false, CreateNoWindow = true })!;
-    await typer.WaitForExitAsync();
-    await Task.Delay(800);
-    var cleanSend = await dispatcher.CallAsync("Terminal", new JsonObject
-    {
-        ["mode"] = "send", ["session_id"] = "cs-interactive-check",
-        ["command"] = "echo CLEAN_AFTER_TYPING", ["wait_seconds"] = 3.0,
-    });
-    Check("terminal interactive send clears typed input",
-        typer.ExitCode == 0 && !cleanSend.IsError &&
-        cleanSend.PlainText().Contains("CLEAN_AFTER_TYPING") &&
-        !cleanSend.PlainText().Contains("dfecho") &&
-        !cleanSend.PlainText().Contains("not recognized"),
-        $"typer={typer.ExitCode} " + cleanSend.PlainText());
-    await dispatcher.CallAsync("Terminal", new JsonObject
-    { ["mode"] = "close", ["session_id"] = "cs-interactive-check" });
-
-    // Dead interactive helper: the shell can outlive its console helper,
-    // and then send cannot reach it. Status must not report such a
-    // session as alive, and the errors must name the recovery (close,
-    // then start again). Direct TerminalSessions use so close is not
-    // blocked by this config's missing Terminal.close rule.
-    var deadHelperSessions = new TerminalSessions();
-    var deadHelper = deadHelperSessions.Start(
-        "cmd", null, "cs-dead-helper", windowMode: "interactive");
-    await Task.Delay(1500);
-    var helperPid = TerminalSessions.Status(deadHelper)["helper_pid"]!
-        .GetValue<int>();
-    using (var helperProc = Process.GetProcessById(helperPid))
-    {
-        helperProc.Kill();
-        await helperProc.WaitForExitAsync();
-    }
-    await Task.Delay(300);
-    var deadStatus = TerminalSessions.Status(deadHelper);
-    Check("terminal dead helper not alive",
-        deadStatus["alive"]!.GetValue<bool>() == false &&
-        deadStatus["helper_alive"]!.GetValue<bool>() == false,
-        deadStatus.ToJsonString());
-    var deadSendError = "";
-    try { TerminalSessions.Write(deadHelper, "echo nope"); }
-    catch (ArgumentException ex) { deadSendError = ex.Message; }
-    Check("terminal dead helper send names recovery",
-        deadSendError.Contains("helper") && deadSendError.Contains("close"),
-        deadSendError);
-    var deadDupError = "";
-    try
-    {
-        deadHelperSessions.Start(
-            "cmd", null, "cs-dead-helper", windowMode: "interactive");
-    }
-    catch (ArgumentException ex) { deadDupError = ex.Message; }
-    Check("terminal dead helper duplicate start names recovery",
-        deadDupError.Contains("helper") && deadDupError.Contains("close"),
-        deadDupError);
-    deadHelperSessions.Close("cs-dead-helper");
-    var revived = deadHelperSessions.Start(
-        "cmd", null, "cs-dead-helper", windowMode: "interactive");
-    await Task.Delay(1500);
-    var revivedStatus = TerminalSessions.Status(revived);
-    Check("terminal dead helper close then start revives",
-        revivedStatus["alive"]!.GetValue<bool>() &&
-        revivedStatus["helper_alive"]!.GetValue<bool>(),
-        revivedStatus.ToJsonString());
-    deadHelperSessions.Close("cs-dead-helper");
 
     // WaitFor: original five conditions, aliases, validation wording.
     Check("waitfor alias focused",

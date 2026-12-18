@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading;
 
 // WindowsMcpCs agent client. Platform-independent (net10.0).
 // Endpoint, bearer token and timeout come from arguments, environment, or a
@@ -17,9 +18,26 @@ using System.Text.Json.Nodes;
 // token; the Muse runtime swaps in the real key on the way out, so this
 // client never sees the real key. That mode only works inside Muse.
 // Timeout: default 300 seconds per request; change with --timeout-seconds.
+// The client never polls: one HTTP request is held by the server until the
+// tool completes and this process event-waits on the socket response.
+// Terminal run/result get an HTTP limit longer than the server completion
+// timeout unless the caller explicitly set a shorter one (then it warns).
+// A lost Terminal run response is recovered with Terminal result from the
+// pre-run offset; the command is never re-sent. Independent calls can
+// run concurrently in this one process with the parallel command;
+// sequential work stays sequential calls or the server Batch tool.
+// Results go to stdout by default; --result-file writes the full result
+// atomically to a file and prints only a path/size/success summary.
+// Long Terminal results are segmented: VM background commands were
+// observed SIGTERM-killed at about 607 seconds (not a guaranteed
+// limit), so one HTTP wait is kept to a changeable segment
+// (--result-segment-seconds, default 240) and renewed with Terminal
+// result from the same offset until the caller's total timeout. Renewal
+// never re-executes the command.
 internal static class Program
 {
     private const int DefaultTimeoutSeconds = 300;
+    private const int DefaultResultSegmentSeconds = 240;
 
     private static async Task<int> Main(string[] args)
     {
@@ -29,11 +47,18 @@ internal static class Program
             var opt = Options.Parse(args);
             resolvedToken = await opt.ResolveTokenAsync();
             using var client = new McpClient(opt.Endpoint, resolvedToken, opt.TimeoutSeconds, opt.Proxy);
+            if (opt.ResultFile is not null && File.Exists(opt.ResultFile) &&
+                !opt.OverwriteResult)
+                throw new ArgumentException(
+                    $"result file already exists: {opt.ResultFile} " +
+                    "(pass --overwrite-result to replace it)");
             switch (opt.Command)
             {
                 case "list-tools":
                     await client.InitializeAsync();
-                    Console.WriteLine((await client.SendAsync("tools/list", new JsonObject())).ToJsonString());
+                    await EmitResultAsync(opt,
+                        (await client.SendAsync("tools/list", new JsonObject())).ToJsonString(),
+                        success: true, resolvedToken);
                     return 0;
                 case "call-tool":
                 {
@@ -41,9 +66,9 @@ internal static class Program
                     var arguments = await ReadJsonFileAsync(opt.Required("arguments-file")) as JsonObject
                         ?? throw new ArgumentException("arguments must be a JSON object");
                     await client.InitializeAsync();
-                    var result = await client.SendAsync("tools/call",
-                        new JsonObject { ["name"] = name, ["arguments"] = arguments });
-                    Console.WriteLine(Redact(result.ToJsonString(), resolvedToken));
+                    var result = await CallToolAsync(client, opt, name, arguments);
+                    await EmitResultAsync(opt, result.ToJsonString(),
+                        !IsError(result), resolvedToken);
                     return IsError(result) ? 1 : 0;
                 }
                 case "batch":
@@ -56,10 +81,88 @@ internal static class Program
                         ? new JsonObject { ["calls"] = calls }
                         : calls as JsonObject ?? throw new ArgumentException("calls must be a JSON array or object");
                     await client.InitializeAsync();
-                    var result = await client.SendAsync("tools/call",
-                        new JsonObject { ["name"] = "Batch", ["arguments"] = arguments });
-                    Console.WriteLine(Redact(result.ToJsonString(), resolvedToken));
+                    var result = await CallBatchAsync(client, opt, arguments);
+                    await EmitResultAsync(opt, result.ToJsonString(),
+                        !IsError(result), resolvedToken);
                     return IsError(result) ? 1 : 0;
+                }
+                case "parallel":
+                {
+                    // Independent calls only: the caller declares by using
+                    // this command that the calls do not depend on each
+                    // other. They run concurrently in this one process;
+                    // results keep submission order and a failure does
+                    // not hide the other results.
+                    var calls = await ReadJsonFileAsync(opt.Required("calls-file")) as JsonArray
+                        ?? throw new ArgumentException(
+                            "parallel calls file must be a JSON array of {name, arguments}");
+                    if (calls.Count == 0)
+                        throw new ArgumentException("parallel calls file must not be empty");
+                    var parsed = new List<(string Name, JsonObject Arguments)>();
+                    foreach (var entry in calls)
+                    {
+                        var obj = entry as JsonObject
+                            ?? throw new ArgumentException(
+                                "parallel call entry must be an object {name, arguments}");
+                        var callName = obj["name"] is JsonValue nv &&
+                            nv.TryGetValue<string>(out var cn) && cn.Length > 0
+                            ? cn
+                            : throw new ArgumentException(
+                                "parallel call entry needs a non-empty string name");
+                        var callArgs = obj["arguments"] switch
+                        {
+                            null => new JsonObject(),
+                            JsonObject o => (JsonObject)o.DeepClone(),
+                            _ => throw new ArgumentException(
+                                "parallel call arguments must be a JSON object"),
+                        };
+                        parsed.Add((callName, callArgs));
+                    }
+                    await client.InitializeAsync();
+                    var entries = await Task.WhenAll(parsed.Select(
+                        async (call, index) =>
+                        {
+                            try
+                            {
+                                var result = await CallToolAsync(
+                                    client, opt, call.Name,
+                                    (JsonObject)call.Arguments.DeepClone());
+                                return new JsonObject
+                                {
+                                    ["index"] = index,
+                                    ["name"] = call.Name,
+                                    ["status"] = IsError(result) ? "error" : "ok",
+                                    ["result"] = result,
+                                };
+                            }
+                            catch (Exception ex)
+                            {
+                                return new JsonObject
+                                {
+                                    ["index"] = index,
+                                    ["name"] = call.Name,
+                                    ["status"] = "error",
+                                    ["error"] = Redact(ex.Message, resolvedToken),
+                                };
+                            }
+                        }));
+                    var failed = entries.Count(e =>
+                        e["status"]!.GetValue<string>() == "error");
+                    var combined = new JsonObject
+                    {
+                        ["results"] = new JsonArray(entries
+                            .Select(e => (JsonNode)e).ToArray()),
+                        ["completed"] = entries.Length - failed,
+                        ["failed"] = failed,
+                    };
+                    await EmitResultAsync(opt, combined.ToJsonString(),
+                        failed == 0, resolvedToken,
+                        new JsonObject
+                        {
+                            ["completed"] = entries.Length - failed,
+                            ["failed"] = failed,
+                        });
+                    return failed == 0 ? 0 : 1;
                 }
                 case "upload":
                     return await client.UploadAsync(opt.Required("local-path"), opt.Required("remote-path"), opt.Has("overwrite"));
@@ -89,6 +192,362 @@ internal static class Program
     private static bool IsError(JsonObject result) =>
         result["isError"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
 
+    // Full result to stdout by default. With --result-file the full
+    // result is written atomically (temporary file beside the target,
+    // moved over only when complete; existing files are refused unless
+    // --overwrite-result) and stdout carries only the summary.
+    private static async Task EmitResultAsync(Options opt, string resultJson,
+        bool success, string? secret, JsonObject? summaryExtra = null)
+    {
+        var text = Redact(resultJson, secret);
+        if (opt.ResultFile is null)
+        {
+            Console.WriteLine(text);
+            return;
+        }
+        var full = Path.GetFullPath(opt.ResultFile);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        var temp = full + ".tmp-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            await File.WriteAllTextAsync(temp, text + "\n",
+                new UTF8Encoding(false));
+            File.Move(temp, full, overwrite: opt.OverwriteResult);
+        }
+        catch (IOException) when (File.Exists(full) && !opt.OverwriteResult)
+        {
+            throw new ArgumentException(
+                $"result file already exists: {opt.ResultFile} " +
+                "(pass --overwrite-result to replace it)");
+        }
+        finally
+        {
+            if (File.Exists(temp)) File.Delete(temp);
+        }
+        var summary = new JsonObject
+        {
+            ["result_file"] = full,
+            ["size"] = new FileInfo(full).Length,
+            ["success"] = success,
+        };
+        if (summaryExtra is not null)
+            foreach (var (key, value) in summaryExtra)
+                summary[key] = value?.DeepClone();
+        Console.WriteLine(summary.ToJsonString());
+    }
+
+    private static double? NumberArg(JsonObject args, string name) =>
+        args[name] is JsonValue v
+            ? v.TryGetValue<double>(out var d) ? d
+                : v.TryGetValue<long>(out var l) ? l : null
+            : null;
+
+    private static bool IsTerminalResultCall(string name, JsonObject args,
+        out string mode, out double serverTimeout)
+    {
+        mode = "";
+        serverTimeout = 300;
+        if (name != "Terminal") return false;
+        mode = args["mode"] is JsonValue mv &&
+            mv.TryGetValue<string>(out var m) ? m.Trim().ToLowerInvariant() : "";
+        if (mode is not ("run" or "result")) return false;
+        serverTimeout = NumberArg(args, "timeout_seconds")
+            ?? NumberArg(args, "wait_seconds") ?? 300;
+        return true;
+    }
+
+    private static int HttpTimeoutFor(Options opt, double serverTimeout,
+        string what)
+    {
+        if (opt.TimeoutExplicit)
+        {
+            if (opt.TimeoutSeconds <= serverTimeout)
+                Console.Error.WriteLine(
+                    $"warning: explicit client timeout {opt.TimeoutSeconds}s " +
+                    $"is not longer than the server {what} timeout " +
+                    $"{serverTimeout}s; the response may be lost and " +
+                    "recovery will use Terminal result without re-sending");
+            return opt.TimeoutSeconds;
+        }
+        var needed = (long)Math.Ceiling(serverTimeout) + 30;
+        return (int)Math.Clamp(Math.Max(opt.TimeoutSeconds, needed),
+            1, int.MaxValue / 1000);
+    }
+
+    private static bool ResultCompleted(JsonObject result)
+    {
+        if (result["structuredContent"] is JsonObject structured &&
+            structured["completed"] is JsonValue cv &&
+            cv.TryGetValue<bool>(out var completed))
+            return completed;
+        if (result["content"] is JsonArray content)
+            foreach (var block in content)
+                if (block?["text"] is JsonValue tv &&
+                    tv.TryGetValue<string>(out var text))
+                {
+                    try
+                    {
+                        if (JsonNode.Parse(text) is JsonObject parsed &&
+                            parsed["completed"] is JsonValue pv &&
+                            pv.TryGetValue<bool>(out var parsedCompleted))
+                            return parsedCompleted;
+                    }
+                    catch { /* not JSON text */ }
+                }
+        return false;
+    }
+
+    // Segmented Terminal result: each HTTP request waits at most one
+    // segment; renewal re-issues wait from the same offset (never the
+    // command) until the total timeout. A transport failure between
+    // segments retries the same wait while total time remains.
+    private static async Task<JsonObject> SegmentedResultAsync(
+        McpClient client, Options opt, string sessionId, int offset,
+        double totalTimeoutSeconds, string? commandId = null)
+    {
+        var deadline = DateTimeOffset.UtcNow +
+            TimeSpan.FromSeconds(totalTimeoutSeconds);
+        JsonObject? last = null;
+        while (true)
+        {
+            var remaining = (deadline - DateTimeOffset.UtcNow).TotalSeconds;
+            if (remaining <= 0)
+            {
+                if (last is not null) return last;
+                remaining = Math.Min(opt.ResultSegmentSeconds,
+                    totalTimeoutSeconds);
+            }
+            var segment = Math.Min(opt.ResultSegmentSeconds, remaining);
+            try
+            {
+                last = await client.SendAsync("tools/call",
+                    new JsonObject
+                    {
+                        ["name"] = "Terminal",
+                        ["arguments"] = commandId is not null
+                            ? new JsonObject
+                            {
+                                ["mode"] = "result",
+                                ["session_id"] = sessionId,
+                                ["command_id"] = commandId,
+                                ["timeout_seconds"] = segment,
+                            }
+                            : new JsonObject
+                            {
+                                ["mode"] = "result",
+                                ["session_id"] = sessionId,
+                                ["offset"] = offset,
+                                ["timeout_seconds"] = segment,
+                            },
+                    },
+                    timeoutSeconds: HttpTimeoutFor(opt, segment,
+                        "Terminal result segment"));
+            }
+            catch (McpClient.TransportException ex)
+            {
+                if (DateTimeOffset.UtcNow >= deadline) throw;
+                Console.Error.WriteLine(
+                    $"warning: Terminal result connection lost " +
+                    $"({ex.Message}); renewing result from offset {offset} " +
+                    "without re-executing the command");
+                await Task.Delay(TimeSpan.FromSeconds(Math.Min(1,
+                    Math.Max(0.01,
+                        (deadline - DateTimeOffset.UtcNow).TotalSeconds))));
+                continue;
+            }
+            if (ResultCompleted(last)) return last;
+            if (DateTimeOffset.UtcNow >= deadline) return last;
+        }
+    }
+
+    private static async Task<int> CaptureOffsetAsync(McpClient client,
+        string sessionId)
+    {
+        var list = await client.SendAsync("tools/call",
+            new JsonObject
+            {
+                ["name"] = "Terminal",
+                ["arguments"] = new JsonObject { ["mode"] = "list" },
+            });
+        return ExtractOutputOffset(list, sessionId)
+            ?? throw new InvalidOperationException(
+                "list result carries no output_offset for the session");
+    }
+
+    private static async Task<JsonObject> CallToolAsync(McpClient client,
+        Options opt, string name, JsonObject arguments)
+    {
+        if (!IsTerminalResultCall(name, arguments, out var mode,
+                out var serverTimeout) || serverTimeout <= 0)
+            return await client.SendAsync("tools/call",
+                new JsonObject { ["name"] = name, ["arguments"] = arguments });
+
+        string? sessionId = arguments["session_id"] is JsonValue sv &&
+            sv.TryGetValue<string>(out var sid) ? sid : null;
+        var started = DateTimeOffset.UtcNow;
+
+        if (mode == "result" && sessionId is not null &&
+            serverTimeout > opt.ResultSegmentSeconds)
+        {
+            var offset = NumberArg(arguments, "offset") is { } given
+                ? (int)given
+                : await CaptureOffsetAsync(client, sessionId);
+            return await SegmentedResultAsync(client, opt, sessionId,
+                offset, serverTimeout);
+        }
+
+        var segmentedRun = mode == "run" && sessionId is not null &&
+            serverTimeout > opt.ResultSegmentSeconds;
+        var effectiveTimeout = segmentedRun
+            ? opt.ResultSegmentSeconds : serverTimeout;
+        var httpTimeout = HttpTimeoutFor(opt, effectiveTimeout,
+            $"Terminal {mode}");
+        int? preRunOffset = null;
+        if (mode == "run" && sessionId is not null)
+        {
+            // Capture the offset before sending so a lost response can
+            // be recovered with wait; if that is impossible, do not
+            // send a command whose result could not be recovered.
+            try
+            {
+                preRunOffset = await CaptureOffsetAsync(client, sessionId);
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException(
+                    $"cannot capture the pre-run offset for session " +
+                    $"'{sessionId}' ({ex.Message}); the command was not sent");
+            }
+        }
+        var runArguments = arguments;
+        string? commandId = arguments["command_id"] is JsonValue cv &&
+            cv.TryGetValue<string>(out var givenId) &&
+            givenId.Length > 0 ? givenId : null;
+        if (mode == "run" && sessionId is not null && commandId is null)
+        {
+            // Generate the id before sending so a lost response is
+            // recovered by the same command_id, never by re-sending.
+            commandId = Guid.NewGuid().ToString("N");
+            runArguments = (JsonObject)arguments.DeepClone();
+            runArguments["command_id"] = commandId;
+        }
+        if (segmentedRun)
+        {
+            if (ReferenceEquals(runArguments, arguments))
+                runArguments = (JsonObject)arguments.DeepClone();
+            runArguments["timeout_seconds"] = effectiveTimeout;
+            runArguments.Remove("wait_seconds");
+        }
+        try
+        {
+            var result = await client.SendAsync("tools/call",
+                new JsonObject
+                {
+                    ["name"] = name,
+                    ["arguments"] = runArguments,
+                },
+                timeoutSeconds: httpTimeout);
+            if (segmentedRun && preRunOffset is not null &&
+                !ResultCompleted(result))
+            {
+                var remaining = serverTimeout -
+                    (DateTimeOffset.UtcNow - started).TotalSeconds;
+                if (remaining > 0)
+                    return await SegmentedResultAsync(client, opt,
+                        sessionId!, preRunOffset.Value, remaining,
+                        commandId);
+            }
+            return result;
+        }
+        catch (McpClient.TransportException ex)
+            when (mode == "run" && preRunOffset is not null)
+        {
+            Console.Error.WriteLine(
+                $"warning: Terminal run response lost ({ex.Message}); " +
+                $"recovering with Terminal result from offset " +
+                $"{preRunOffset} without re-sending the command");
+            try
+            {
+                var remaining = Math.Max(1, serverTimeout -
+                    (DateTimeOffset.UtcNow - started).TotalSeconds);
+                return await SegmentedResultAsync(client, opt, sessionId!,
+                    preRunOffset.Value, remaining, commandId);
+            }
+            catch (Exception waitEx)
+            {
+                throw new InvalidOperationException(
+                    $"Terminal run response was lost and result recovery " +
+                    $"failed ({waitEx.Message}); the command may still " +
+                    $"be running in session '{sessionId}' and was not " +
+                    $"re-sent; recover manually with Terminal result " +
+                    $"session_id='{sessionId}' command_id='{commandId}' " +
+                    $"(or offset={preRunOffset}). " +
+                    "If the server itself restarted, the session buffer " +
+                    "and completion records are gone, the result is " +
+                    "unknown, and the command is not re-executed " +
+                    "automatically");
+            }
+        }
+    }
+
+    private static int? ExtractOutputOffset(JsonObject result,
+        string? sessionId = null)
+    {
+        if (result["structuredContent"] is JsonObject root &&
+            root["sessions"] is JsonArray sessions)
+            foreach (var entry in sessions)
+                if (entry is JsonObject session &&
+                    session["session_id"] is JsonValue idv &&
+                    idv.TryGetValue<string>(out var id) &&
+                    id == sessionId &&
+                    session["output_offset"] is JsonValue sov &&
+                    sov.TryGetValue<int>(out var sessionOffset))
+                    return sessionOffset;
+        if (result["structuredContent"] is JsonObject structured &&
+            structured["output_offset"] is JsonValue ov &&
+            ov.TryGetValue<int>(out var offset))
+            return offset;
+        if (result["content"] is JsonArray content)
+            foreach (var block in content)
+                if (block?["text"] is JsonValue tv &&
+                    tv.TryGetValue<string>(out var text) &&
+                    JsonNode.Parse(text) is JsonObject parsed &&
+                    parsed["output_offset"] is JsonValue pv &&
+                    pv.TryGetValue<int>(out var parsedOffset))
+                    return parsedOffset;
+        return null;
+    }
+
+    private static async Task<JsonObject> CallBatchAsync(McpClient client,
+        Options opt, JsonObject arguments)
+    {
+        // Sequential steps: the HTTP limit must cover the whole Batch.
+        // An explicit Batch timeout_seconds bounds it; otherwise the
+        // Terminal run/result step timeouts add up.
+        double serverBound;
+        if (NumberArg(arguments, "timeout_seconds") is { } batchTimeout)
+            serverBound = batchTimeout;
+        else
+        {
+            serverBound = 0;
+            if (arguments["calls"] is JsonArray calls)
+                foreach (var call in calls)
+                    if (call is JsonObject step &&
+                        step["name"] is JsonValue nv &&
+                        nv.TryGetValue<string>(out var stepName) &&
+                        step["arguments"] is JsonObject stepArgs &&
+                        IsTerminalResultCall(stepName, stepArgs, out _,
+                            out var stepTimeout))
+                        serverBound += Math.Max(0, stepTimeout);
+        }
+        var httpTimeout = serverBound > 0
+            ? HttpTimeoutFor(opt, serverBound, "Batch")
+            : opt.TimeoutSeconds;
+        return await client.SendAsync("tools/call",
+            new JsonObject { ["name"] = "Batch", ["arguments"] = arguments },
+            timeoutSeconds: httpTimeout);
+    }
+
     private static async Task<JsonNode?> ReadJsonFileAsync(string path)
     {
         try { return JsonNode.Parse(await File.ReadAllTextAsync(path)); }
@@ -108,15 +567,26 @@ internal static class Program
           --muse-connector-name <n> connector name for muse-connector mode (default custom.windows-mcp)
           --muse-authd-socket <p>   auth socket path (default env JARVIS_AUTHD_SOCK, else /run/hatch/auth/authd.sock)
           --proxy <url>             HTTP proxy URL for reaching the endpoint (or env WINDOWS_MCP_PROXY)
-          --timeout-seconds <n>     per-request timeout (default 300)
+          --timeout-seconds <n>     per-request timeout (default 300); Terminal run/result
+                                    and Batch HTTP limits extend past the server timeout
+                                    unless this is set explicitly (then a warning is printed)
+          --result-file <file>      write the full result atomically to this file and print
+                                    only a path/size/success summary (list-tools, call-tool,
+                                    batch, parallel); existing files are refused
+          --overwrite-result        allow --result-file to replace an existing file
+          --result-segment-seconds <n> one HTTP Terminal result segment (default 240);
+                                    long waits renew result from the same offset until
+                                    the total timeout, never re-executing the command
           --config <file>           JSON config (default ~/.windows-mcp/client.json when present):
                                     {"endpoint": "...", "token": "...", "tokenEnv": "...", "timeoutSeconds": 300,
                                     "credentialSource": "config", "museConnectorName": "...",
-                                    "museAuthdSocket": "...", "proxy": "..."}
+                                    "museAuthdSocket": "...", "proxy": "...", "resultSegmentSeconds": 240}
         Commands:
           list-tools
           call-tool --name <tool> --arguments-file <json>
-          batch --calls-file <json>            server Batch tool; file is a calls array or Batch arguments object
+          batch --calls-file <json>            server Batch tool, sequential; file is a calls array or Batch arguments object
+          parallel --calls-file <json>         independent calls [{name, arguments}] run concurrently
+                                    in this one process; results keep submission order
           upload --local-path <file> --remote-path <path> [--overwrite]
           download --remote-path <path> --local-path <file>
           upload-many --manifest-file <json> [--overwrite]
@@ -135,6 +605,10 @@ internal static class Program
         public string? MuseAuthdSocket;
         public string? Proxy;
         public int TimeoutSeconds = DefaultTimeoutSeconds;
+        public bool TimeoutExplicit;
+        public int ResultSegmentSeconds = DefaultResultSegmentSeconds;
+        public string? ResultFile;
+        public bool OverwriteResult;
         private readonly Dictionary<string, string> _values = new();
         private readonly HashSet<string> _flags = new();
 
@@ -146,12 +620,15 @@ internal static class Program
         {
             "endpoint", "token-env", "credential-source", "muse-connector-name",
             "muse-authd-socket", "proxy", "timeout-seconds", "config",
+            "result-segment-seconds",
+            "result-file",
         };
         private static readonly Dictionary<string, string[]> CommandOptions = new()
         {
             ["list-tools"] = Array.Empty<string>(),
             ["call-tool"] = new[] { "name", "arguments-file" },
             ["batch"] = new[] { "calls-file" },
+            ["parallel"] = new[] { "calls-file" },
             ["upload"] = new[] { "local-path", "remote-path" },
             ["download"] = new[] { "remote-path", "local-path" },
             ["upload-many"] = new[] { "manifest-file" },
@@ -164,6 +641,7 @@ internal static class Program
             string? configPath = null;
             string? tokenEnv = null;
             int? timeout = null;
+            int? resultSegment = null;
             var seen = new HashSet<string>();
             for (var i = 0; i < args.Length; i++)
             {
@@ -176,7 +654,8 @@ internal static class Program
                 }
                 var name = a[2..];
                 if (!seen.Add(name)) throw new ArgumentException($"option --{name} is given more than once");
-                if (name is "overwrite") { opt._flags.Add(name); continue; }
+                if (name is "overwrite" or "overwrite-result")
+                { opt._flags.Add(name); continue; }
                 if (i + 1 >= args.Length || args[i + 1].StartsWith("--"))
                     throw new ArgumentException($"--{name} needs a value");
                 var value = args[++i];
@@ -189,7 +668,9 @@ internal static class Program
                     case "muse-authd-socket": opt.MuseAuthdSocket = value; opt._values[name] = value; break;
                     case "proxy": opt.Proxy = value; break;
                     case "timeout-seconds": timeout = ParseTimeout(value, "--timeout-seconds"); break;
+                    case "result-segment-seconds": resultSegment = ParseTimeout(value, "--result-segment-seconds"); break;
                     case "config": configPath = value; break;
+                    case "result-file": opt.ResultFile = value; break;
                     default: opt._values[name] = value; break;
                 }
             }
@@ -214,12 +695,22 @@ internal static class Program
                 if (!opt._values.ContainsKey("muse-authd-socket") &&
                     ConfigString(cfg, "museAuthdSocket") is { } ms) opt.MuseAuthdSocket = ms;
                 if (ConfigString(cfg, "proxy") is { } px) opt.Proxy ??= px;
+                if (resultSegment is null && cfg["resultSegmentSeconds"] is { } ws)
+                    resultSegment = ws is JsonValue wv && wv.TryGetValue<int>(out var wsv)
+                        ? CheckTimeout(wsv, "config resultSegmentSeconds")
+                        : throw new ArgumentException("config resultSegmentSeconds must be an integer");
                 if (timeout is null && cfg["timeoutSeconds"] is { } ts)
                     timeout = ts is JsonValue tv && tv.TryGetValue<int>(out var tsv)
                         ? CheckTimeout(tsv, "config timeoutSeconds")
                         : throw new ArgumentException("config timeoutSeconds must be an integer");
             }
-            if (timeout is { } t) opt.TimeoutSeconds = t;
+            if (timeout is { } t)
+            {
+                opt.TimeoutSeconds = t;
+                opt.TimeoutExplicit = true;
+            }
+            if (resultSegment is { } segment) opt.ResultSegmentSeconds = segment;
+            opt.OverwriteResult = opt._flags.Contains("overwrite-result");
             tokenEnv ??= "WINDOWS_MCP_TOKEN";
             if (tokenEnv.Length == 0 || tokenEnv.Any(char.IsWhiteSpace) || tokenEnv.Contains('='))
                 throw new ArgumentException("token environment variable name is invalid");
@@ -245,7 +736,7 @@ internal static class Program
         {
             if (!CommandOptions.TryGetValue(opt.Command, out var allowed))
                 throw new ArgumentException(opt.Command.Length == 0
-                    ? "a command is required (list-tools, call-tool, batch, upload, download, upload-many, download-many)"
+                    ? "a command is required (list-tools, call-tool, batch, parallel, upload, download, upload-many, download-many)"
                     : $"unknown command: {opt.Command}");
             foreach (var name in opt._values.Keys)
                 if (!GlobalOptions.Contains(name) && !allowed.Contains(name))
@@ -255,6 +746,16 @@ internal static class Program
                     throw new ArgumentException($"--{required} is required for {opt.Command}");
             if (opt._flags.Contains("overwrite") && opt.Command is not ("upload" or "upload-many"))
                 throw new ArgumentException($"--overwrite is not an option of {opt.Command}");
+            var resultCommands = opt.Command is "list-tools" or "call-tool"
+                or "batch" or "parallel";
+            if (opt.ResultFile is not null && !resultCommands)
+                throw new ArgumentException(
+                    $"--result-file is not an option of {opt.Command}");
+            if (opt._flags.Contains("overwrite-result") &&
+                (opt.ResultFile is null || !resultCommands))
+                throw new ArgumentException(
+                    "--overwrite-result needs --result-file on list-tools, " +
+                    "call-tool, batch, or parallel");
         }
 
         private static JsonObject ReadConfig(string path)
@@ -356,7 +857,14 @@ internal static class Program
 
 internal sealed class McpClient : IDisposable
 {
+    /// <summary>The request may or may not have reached the server;
+    /// the response was lost. Callers must not blindly re-send work
+    /// with side effects (Terminal run recovers with wait instead).</summary>
+    internal sealed class TransportException(string message, Exception? inner = null)
+        : Exception(message, inner);
+
     private readonly HttpClient _http;
+    private readonly int _defaultTimeoutSeconds;
     private readonly Uri _endpoint;
     private string? _session;
     private string _protocol = "2025-11-25";
@@ -375,9 +883,14 @@ internal sealed class McpClient : IDisposable
         };
         if (!string.IsNullOrEmpty(proxy))
             handler.Proxy = new WebProxy(proxy);
+        // Per-request limits are enforced with a cancellation token so
+        // Terminal run/result can use a longer HTTP limit than the
+        // default; HttpClient.Timeout itself stays infinite and every
+        // request path below supplies its own finite limit.
+        _defaultTimeoutSeconds = timeoutSeconds;
         _http = new HttpClient(handler)
         {
-            Timeout = TimeSpan.FromSeconds(timeoutSeconds),
+            Timeout = Timeout.InfiniteTimeSpan,
         };
         _token = token;
         if (!string.IsNullOrEmpty(token))
@@ -387,6 +900,15 @@ internal sealed class McpClient : IDisposable
     public void Dispose() => _http.Dispose();
 
     private Uri FilesUri(string pathAndQuery) => new(_endpoint, pathAndQuery);
+
+    private async Task<HttpResponseMessage> SendHttpAsync(
+        HttpRequestMessage request,
+        HttpCompletionOption completion = HttpCompletionOption.ResponseContentRead)
+    {
+        using var cts = new CancellationTokenSource(
+            TimeSpan.FromSeconds(_defaultTimeoutSeconds));
+        return await _http.SendAsync(request, completion, cts.Token);
+    }
 
     public async Task InitializeAsync()
     {
@@ -401,10 +923,11 @@ internal sealed class McpClient : IDisposable
         await SendAsync("notifications/initialized", new JsonObject(), notification: true);
     }
 
-    public async Task<JsonObject> SendAsync(string method, JsonObject parameters, bool notification = false)
+    public async Task<JsonObject> SendAsync(string method, JsonObject parameters,
+        bool notification = false, int? timeoutSeconds = null)
     {
         var body = new JsonObject { ["jsonrpc"] = "2.0", ["method"] = method, ["params"] = parameters };
-        var id = notification ? (int?)null : ++_sequence;
+        var id = notification ? (int?)null : Interlocked.Increment(ref _sequence);
         if (id is not null) body["id"] = id.Value;
         using var request = new HttpRequestMessage(HttpMethod.Post, _endpoint)
         {
@@ -413,7 +936,21 @@ internal sealed class McpClient : IDisposable
         request.Headers.Accept.ParseAdd("application/json, text/event-stream");
         request.Headers.TryAddWithoutValidation("MCP-Protocol-Version", _protocol);
         if (_session is not null) request.Headers.TryAddWithoutValidation("Mcp-Session-Id", _session);
-        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+        using var cts = new CancellationTokenSource(
+            TimeSpan.FromSeconds(timeoutSeconds ?? _defaultTimeoutSeconds));
+        HttpResponseMessage response;
+        try
+        {
+            response = await _http.SendAsync(request,
+                HttpCompletionOption.ResponseHeadersRead, cts.Token);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or
+            TaskCanceledException or IOException)
+        {
+            throw new TransportException(
+                $"request response lost ({ex.GetType().Name}: {ex.Message})", ex);
+        }
+        using var responseGuard = response;
         if (response.Headers.TryGetValues("Mcp-Session-Id", out var sessions))
             _session = sessions.First();
         if (notification)
@@ -423,16 +960,25 @@ internal sealed class McpClient : IDisposable
             return new JsonObject();
         }
         if (!response.IsSuccessStatusCode)
-            throw new InvalidOperationException($"MCP returned HTTP {(int)response.StatusCode}; not replayed");
+        {
+            var status = (int)response.StatusCode;
+            if (status >= 500)
+                throw new TransportException(
+                    $"MCP returned HTTP {status}; the request may have run");
+            throw new InvalidOperationException($"MCP returned HTTP {status}; not replayed");
+        }
         var media = response.Content.Headers.ContentType?.MediaType;
+        try
+        {
         if (media == "application/json")
-            return Decode(await response.Content.ReadAsStringAsync(), id!.Value)
+            return Decode(await response.Content.ReadAsStringAsync(cts.Token), id!.Value)
                    ?? throw new InvalidOperationException("MCP returned the wrong request ID");
         if (media != "text/event-stream")
             throw new InvalidOperationException($"unsupported content type: {media}");
-        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync());
+        using var reader = new StreamReader(
+            await response.Content.ReadAsStreamAsync(cts.Token));
         var data = new StringBuilder();
-        while (await reader.ReadLineAsync() is { } line)
+        while (await reader.ReadLineAsync(cts.Token) is { } line)
         {
             if (line.StartsWith("data:")) data.AppendLine(line[5..].TrimStart());
             else if (line.Length == 0 && data.Length > 0)
@@ -447,7 +993,15 @@ internal sealed class McpClient : IDisposable
             var last = Decode(data.ToString(), id!.Value);
             if (last is not null) return last;
         }
-        throw new InvalidOperationException("event stream ended before the matching result");
+        throw new TransportException(
+            "event stream ended before the matching result");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or
+            TaskCanceledException or IOException)
+        {
+            throw new TransportException(
+                $"request response lost ({ex.GetType().Name}: {ex.Message})", ex);
+        }
     }
 
     private static JsonObject? Decode(string payload, int requestId)
@@ -468,7 +1022,9 @@ internal sealed class McpClient : IDisposable
         if (message["error"] is { } error)
             throw new InvalidOperationException($"MCP error: {error.ToJsonString()}");
         if (!idMatches) return null;
-        return message["result"] as JsonObject
+        // Clone: the extracted node still has the envelope as parent,
+        // and callers insert results into new objects (parallel).
+        return (message["result"] as JsonObject)?.DeepClone() as JsonObject
             ?? throw new InvalidOperationException("MCP returned no result object");
     }
 
@@ -489,15 +1045,16 @@ internal sealed class McpClient : IDisposable
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         request.Content.Headers.ContentLength = stream.Length;
         request.Headers.TryAddWithoutValidation("x-sha256", await Sha256Async(localPath));
-        using var response = await _http.SendAsync(request);
+        using var response = await SendHttpAsync(request);
         Console.WriteLine(Program.Redact(await response.Content.ReadAsStringAsync(), _token));
         return response.IsSuccessStatusCode ? 0 : 1;
     }
 
     public async Task<int> DownloadAsync(string remotePath, string localPath)
     {
-        using var response = await _http.GetAsync(
-            FilesUri($"/files?path={Uri.EscapeDataString(remotePath)}"),
+        using var downloadRequest = new HttpRequestMessage(HttpMethod.Get,
+            FilesUri($"/files?path={Uri.EscapeDataString(remotePath)}"));
+        using var response = await SendHttpAsync(downloadRequest,
             HttpCompletionOption.ResponseHeadersRead);
         if (!response.IsSuccessStatusCode)
         {
@@ -604,7 +1161,7 @@ internal sealed class McpClient : IDisposable
         };
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         request.Content.Headers.ContentLength = body.Length;
-        using var response = await _http.SendAsync(request);
+        using var response = await SendHttpAsync(request);
         Console.WriteLine(Program.Redact(await response.Content.ReadAsStringAsync(), _token));
         return response.IsSuccessStatusCode ? 0 : 1;
     }
@@ -616,8 +1173,14 @@ internal sealed class McpClient : IDisposable
         {
             ["paths"] = new JsonArray(pairs.Select(p => (JsonNode)p.Remote).ToArray()),
         };
-        using var response = await _http.PostAsync(FilesUri("/files/batch/download"),
-            new StringContent(requestBody.ToJsonString(), Encoding.UTF8, "application/json"));
+        using var downloadManyRequest = new HttpRequestMessage(HttpMethod.Post,
+            FilesUri("/files/batch/download"))
+        {
+            Content = new StringContent(requestBody.ToJsonString(),
+                Encoding.UTF8, "application/json"),
+        };
+        using var response = await SendHttpAsync(downloadManyRequest,
+            HttpCompletionOption.ResponseHeadersRead);
         if (!response.IsSuccessStatusCode)
         {
             Console.Error.WriteLine(Program.Redact(await response.Content.ReadAsStringAsync(), _token));

@@ -124,7 +124,7 @@ internal sealed class AuthorizationConfig
     {
         // Development extends the safe Default preset and explicitly
         // allows every FileSystem leaf rule plus command execution
-        // (PowerShell / Terminal.start/send, one permission), so the
+        // (PowerShell / Terminal.open/run, one permission), so the
         // terminal is allowed by default in Development.
         var development = new ModeConfig
         {
@@ -247,15 +247,15 @@ internal static class KnownEntries
             "HashId write (update/define/substitute/assign/convert)",
         ]),
         // Command execution is one permission shown as ONE row:
-        // PowerShell and Terminal.start/send run the same commands
+        // PowerShell and Terminal.open/run run the same commands
         // and share the PowerShell rule (no separate TOML key).
         new("Command execution",
         [
-            "PowerShell / Terminal.start/send",
+            "PowerShell / Terminal.open/run",
         ]),
         new("System \u2014 Terminal",
         [
-            "Terminal.read", "Terminal.status", "Terminal.list", "Terminal.close",
+            "Terminal.result", "Terminal.list", "Terminal.list", "Terminal.close",
         ]),
         new("System \u2014 Process",
         [
@@ -283,7 +283,7 @@ internal static class KnownEntries
         "Files upload" => "FileSystem.write",
         "HashId write (update/define/substitute/assign/convert)" =>
             "FileSystem.write",
-        "PowerShell / Terminal.start/send" => "PowerShell",
+        "PowerShell / Terminal.open/run" => "PowerShell",
         _ => entry,
     };
 
@@ -302,7 +302,7 @@ internal static class KnownEntries
                 ["read", "write", "copy", "move", "delete", "list", "search", "info"],
             ["Process"] = ["list", "kill"],
             ["Registry"] = ["get", "set", "delete", "list"],
-            ["Terminal"] = ["start", "send", "read", "status", "list", "close"],
+            ["Terminal"] = ["open", "list", "run", "result", "close"],
         };
 
     public static bool IsParentEntry(string entry) =>
@@ -360,7 +360,7 @@ internal static class KnownEntries
 
     // A config rule key is known when a grid row edits it: either the
     // row entry itself or the canonical key behind a display alias
-    // (PowerShell behind "PowerShell / Terminal.start/send"). Without
+    // (PowerShell behind "PowerShell / Terminal.open/run"). Without
     // the canonical keys, such rules reappear as duplicate "Other" rows.
     public static bool IsKnownEntry(string entry) =>
         Groups.SelectMany(g => g.Entries)
@@ -629,7 +629,7 @@ internal static class DefaultPreset
             "Snapshot", "Screenshot", "Scrape", "DisplayInventory", "Wait", "WaitFor",
             "FileSystem.read", "FileSystem.list", "FileSystem.search", "FileSystem.info",
             "Process.list", "Clipboard.get", "Notification",
-            "Terminal.read", "Terminal.status", "Terminal.list");
+            "Terminal.result", "Terminal.list", "Terminal.list");
         Set("allow+control",
             "App.resize", "App.switch",
             "Click", "Type", "Scroll", "Move", "Shortcut", "MultiSelect", "MultiEdit");

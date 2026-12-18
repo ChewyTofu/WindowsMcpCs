@@ -51,6 +51,15 @@
   All commands with authentication were verified against a test instance with a
   throwaway config and a dummy key; the record and its scope are in the
   [README client section](README.md#client).
+- `Terminal` sessions are pipe-only.
+  The interactive real-console mode was removed; the default window is the one-way mirror, and `visible=false` opens no window.
+  `run` returns with the output on the OSC 133 completion signal, so `result` is normally unnecessary.
+  On a lost response, do not re-send; recover with `wait` from the pre-run offset.
+  If a server restart lost the session buffer, the result is unknown and is not re-executed automatically.
+  Sends on the same session are serialized; other sessions and other tools run in parallel.
+  Client parallelism is concurrent requests inside one process, and the result-file option is for large results.
+  In subagent parallelism, assign sessions per agent; sharing a session guarantees no order.
+  Long waits are segmented, because VM background commands were observed killed at about 607 seconds.
 - `tools/WindowsMcpConfigGui`: the config GUI.
 - `tests/WindowsMcpCs.Tests`: the test runner with no external packages.
 - The user document original is the root `README.ko.md`; `README.md` is the English edition.

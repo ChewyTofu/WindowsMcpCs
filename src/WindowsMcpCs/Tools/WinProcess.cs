@@ -10,7 +10,7 @@ namespace WindowsMcpCs.Tools;
 /// Python original relies on creation flags ProcessStartInfo cannot set:
 /// CREATE_NEW_PROCESS_GROUP (so CTRL_BREAK_EVENT can target the command),
 /// stderr merged into the stdout pipe (Terminal, preserving write order),
-/// a real new console with a title (interactive/mirror Terminal windows),
+/// a real new console with a title (mirror Terminal windows),
 /// and stdin bound to NUL (PowerShell must not inherit the MCP pipe).
 /// </summary>
 internal sealed class WinProcess : IDisposable

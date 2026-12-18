@@ -157,6 +157,20 @@ client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<host>/mcp li
   A missing socket or a non-Bearer credential placement fails with a clear error.
   Where a proxy is required, pass `--proxy <url>` (or env `WINDOWS_MCP_PROXY`).
 - The timeout defaults to 300 seconds per request; change it with `--timeout-seconds <seconds>`.
+  The client never polls.
+  The server holds one request until completion and the client process event-waits on the socket response.
+  For `Terminal` `run` and `result`, and for `Batch`, the HTTP limit is extended past the server completion timeout automatically.
+  An explicitly shorter caller limit is respected and a warning is printed.
+  If a `run` response is lost, the command is not re-sent; the client recovers with `result` by the command_id generated before the `run` captured by a status call before the `run`.
+  Work that needs order uses sequential calls or the server `Batch` tool.
+  Only independent calls go through `parallel --calls-file <json>`, sent concurrently from one client process, with results in submission order and failures distinguished from the other results.
+  Results return on stdout immediately by default.
+  For large results, `--result-file <file>` writes the full result atomically to a file and prints only a path, size, and success summary.
+  An existing result file is not overwritten by default; only an explicit `--overwrite-result` replaces it.
+  VM background commands were repeatedly observed SIGTERM-killed at about 607 seconds.
+  That is not a guaranteed limit, but long waits are split into segments and `result` is renewed until the total timeout.
+  The segment defaults to 240 seconds and changes with `--result-segment-seconds`; renewal recovers from the same offset and never re-executes the command.
+  The caller sets the total bound with `timeout_seconds`; there is no infinite wait.
 - Defined behavior (fixed by the 2026-12-18 audit, pinned by `tests/WindowsMcpClient.Tests`):
   unknown commands or options, duplicate options, and options that do not belong to the
   command (such as `--overwrite` on `download`) are rejected before any network or
@@ -178,6 +192,7 @@ client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<host>/mcp li
 ```cmd
 client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<host>/mcp call-tool --name <tool> --arguments-file <arguments.json>
 client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<host>/mcp batch --calls-file <calls.json>
+client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<host>/mcp parallel --calls-file <independent-calls.json>
 client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<host>/mcp upload --local-path <file> --remote-path <path> [--overwrite]
 client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<host>/mcp download --remote-path <path> --local-path <file>
 client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<host>/mcp upload-many --manifest-file <manifest.json> [--overwrite]
@@ -247,15 +262,40 @@ So the following was changed:
 - **Batch execution `Batch`**: several tool calls run in order in one request and return one combined result.
   Every sub-call goes through the same authorization, delay, and desktop-control checks as a separate call.
 - **Persistent terminal sessions `Terminal`**: a cmd/PowerShell process stays alive inside the server, so `cd`, environment variables, and long-running programs survive into later calls.
-  The `visible=true` window is either `mirror` (default), a one-way display, or `interactive`, the shell's real console window that the person can type into directly.
-  `send` returns the output and `completed` when shell integration installed at session start (OSC 133 prompt signalling: a PowerShell prompt function, a cmd `PROMPT` string) reports completion.
+  Sessions open a one-way mirror window by default so the person can watch, and `visible=false` opens no window.
+  The interactive mode that shared a real console window was removed.
+  Passing `window_mode="interactive"` returns a removed-feature error, and status results no longer carry `window_mode` or helper fields.
+  `run` returns the output and `completed` when shell integration installed at session open (OSC 133 prompt signalling: a PowerShell prompt function, a cmd `PROMPT` string) reports completion.
   The exit code `command_exit_code` comes only from PowerShell; cmd prompt strings carry no exit code, so it stays `null` there.
   Changing the prompt inside the session breaks completion signalling.
   `timeout_seconds` bounds that completion wait and defaults to 300 seconds.
   `wait_seconds` is the legacy name for the same bound; it no longer means waiting for output to go quiet.
-  If the bound passes first, `send` returns the output so far with `completed=false`, `timed_out=true`, and `running=true`, the command keeps running in the session, and later output comes from `read`.
+  If the bound passes first, `run` returns the output so far with `completed=false`, `timed_out=true`, and `running=true`, and the command keeps running in the session.
+  The normal flow is only `open`, `list`, `run`, and `close`.
+  `result` is not part of the normal agent flow; it is the client's internal recovery and segment-renewal path.
+  The mode itself is kept for manual recovery when the client died.
+  The `result` mode sends nothing and queries a command result by `command_id` (or offset): an already-completed result returns at once, `timeout_seconds` waits for completion up to that bound, and explicit 0 returns the current state at once (peek).
+  Offsets count positions in the clean output buffer with control strings stripped, not raw stream byte positions.
+  `run` and the default `result` consume their command range: on completion the consume cursor (`consume_cursor`) advances to the completion point, so the next `run` and default `result` do not re-emit the consumed range.
+  The retained buffer itself is kept up to its cap, so an explicit-offset `result` can re-query a consumed range.
+  Ranges dropped past the cap are reported with `truncated=true`.
+  `run` and `result` both read that same clean buffer.
+  After a `run` timeout or a lost response, calling `result` with the `command_id` is the primary recovery path.
+  `run` accepts a caller-chosen `command_id`, and the client generates one before sending so a lost response is recovered by the same id.
+  A duplicate `command_id` in one session is rejected.
+  Command records are retained up to 1000 per session with the oldest completed expiring first; an expired or unknown id is an explicit error.
+  Offset-based `result` remains as the auxiliary path.
+  Command record states are `running`, `completed`, and `delivered`, and the `result` response carries `already_delivered`.
+  The server cannot know whether the client received a response, so complete duplicate suppression is impossible.
+  Within retention, already-delivered output can still be re-queried for lost-response recovery.
+  A `result` call parallel to a running `run` waits on the same completion event, and duplicate delivery is possible.
+  A dropped connection does not kill the shell command; the session buffer and completion records keep the output.
+  If the server itself restarted and the session buffer is gone, the result is unknown and the command is not re-executed automatically.
+  Completion-waiting runs on the same session are serialized in arrival order, while other sessions and other tool requests run in parallel during a long `run`.
+  When subagents work in parallel, each agent runs its own client and sessions are assigned per agent.
+  Sharing one session guarantees neither command order nor output attribution.
   An explicit `timeout_seconds=0` is input-only and returns immediately.
-  Command execution is one permission, so `Terminal.start` and `Terminal.send` have no rule of their own and follow the `PowerShell` rule.
+  Command execution is one permission, so `Terminal.open` and `Terminal.run` have no rule of their own and follow the `PowerShell` rule.
 - **Occluded-window capture `Screenshot`**: a named window is captured even while other windows cover it.
   A minimized window is never silently restored without an explicit request, and authorization follows the existing `Screenshot` rule.
 - **Desktop-control auto-release**: ownership ends as soon as the outer call ends.
@@ -282,7 +322,7 @@ There is no separate `HashId.*` rule.
 ## Authorization
 
 Each tool and tool mode gets one of `allow`/`allow+control`/`ask`/`ask+control`/`deny`, and no rule means deny.
-`Terminal.start/send` follow the `PowerShell` rule, and every Batch step is authorized individually.
+`Terminal.open/run` follow the `PowerShell` rule, and every Batch step is authorized individually.
 While an `ask` approval dialog is open, every call except ControlStatus is refused; the dialog shows masked arguments and Enter does not approve.
 The authorization config is re-read on every call and fails closed when the file disappears or breaks.
 The source for the config model, including leaf rules, inheritance, presets, and final-value resolution, is the [config GUI document](GenDocs/windows-mcp-config-gui.md).

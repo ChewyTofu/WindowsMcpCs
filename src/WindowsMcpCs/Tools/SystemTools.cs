@@ -145,7 +145,7 @@ internal sealed class SystemTools(ServerConfig config, ControlState control)
         if (mode.Length == 0) mode = "list";
         switch (mode)
         {
-            case "start":
+            case "open":
             {
                 var shell = Args.Str(a, "shell");
                 if (string.IsNullOrEmpty(shell))
@@ -154,13 +154,25 @@ internal sealed class SystemTools(ServerConfig config, ControlState control)
                     config.Reload();
                     shell = config.DefaultShell;
                 }
-                var session = _terminals.Start(shell, Args.Str(a, "cwd"),
-                    Args.Str(a, "name"), Args.BoolOrNull(a, "visible"),
-                    Args.Str(a, "window_mode") ?? "mirror");
+                // window_mode is a removed argument kept only to give a
+                // clear breaking-change error: interactive sessions no
+                // longer exist, visible mirror is the only window.
+                var windowMode = Args.Str(a, "window_mode");
+                if (!string.IsNullOrEmpty(windowMode) &&
+                    !windowMode.Trim().Equals("mirror",
+                        StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException(
+                        $"window_mode {PyText.Repr(windowMode)} is not " +
+                        "supported: interactive terminal sessions were " +
+                        "removed; omit window_mode and use visible=true " +
+                        "for the one-way mirror window (the default) or " +
+                        "visible=false for no window");
+                var session = _terminals.Open(shell, Args.Str(a, "cwd"),
+                    Args.Str(a, "name"), Args.BoolOrNull(a, "visible"));
                 return ToolResult.StructuredResult(
                     TerminalSessions.Status(session));
             }
-            case "send":
+            case "run":
             {
                 // timeout_seconds bounds the completion wait;
                 // wait_seconds is the legacy name for the same bound
@@ -171,18 +183,26 @@ internal sealed class SystemTools(ServerConfig config, ControlState control)
                     ? Args.DoubleOr(a, "timeout_seconds", 0)
                     : Args.Has(a, "wait_seconds")
                         ? Args.DoubleOr(a, "wait_seconds", 0)
-                        : TerminalSessions.DefaultSendTimeoutSeconds;
-                return ToolResult.StructuredResult(await _terminals.Send(
+                        : TerminalSessions.DefaultRunTimeoutSeconds;
+                return ToolResult.StructuredResult(await _terminals.Run(
                     Args.Str(a, "session_id"), Args.Str(a, "command"),
-                    timeout));
+                    timeout, Args.Str(a, "command_id")));
             }
-            case "read":
-                return ToolResult.StructuredResult(_terminals.Read(
+            case "result":
+            {
+                // Result query: no command is sent. timeout_seconds
+                // bounds the completion wait (wait_seconds is the
+                // legacy name); neither given means the default.
+                var timeout = Args.Has(a, "timeout_seconds")
+                    ? Args.DoubleOr(a, "timeout_seconds", 0)
+                    : Args.Has(a, "wait_seconds")
+                        ? Args.DoubleOr(a, "wait_seconds", 0)
+                        : TerminalSessions.DefaultRunTimeoutSeconds;
+                return ToolResult.StructuredResult(await _terminals.Result(
                     Args.Str(a, "session_id"),
-                    Args.Has(a, "offset") ? Args.IntOr(a, "offset", 0) : null));
-            case "status":
-                return ToolResult.StructuredResult(TerminalSessions.Status(
-                    _terminals.Get(Args.Str(a, "session_id"))));
+                    Args.Has(a, "offset") ? Args.IntOr(a, "offset", 0) : null,
+                    timeout, Args.Str(a, "command_id")));
+            }
             case "list":
                 return ToolResult.StructuredResult(_terminals.List());
             case "close":
@@ -191,7 +211,7 @@ internal sealed class SystemTools(ServerConfig config, ControlState control)
             default:
                 throw new ArgumentException(
                     $"unknown Terminal mode {PyText.Repr(rawMode)}; use " +
-                    "start/send/read/status/list/close");
+                    "open/list/run/result/close");
         }
     }
 

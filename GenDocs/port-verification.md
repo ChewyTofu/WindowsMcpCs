@@ -40,21 +40,22 @@ This document does not copy those descriptions; it records only the behavior tha
   The default is to stop at the first failure (`skipped`, `stopped_at`); continuing requires explicitly setting `stop_on_error=false`.
   A mismatch in an `expect` string, field path, or `{contains, fields}` check is `EXPECT_MISMATCH`.
   `timeout_seconds` bounds the whole batch, including approval waits, delays, and desktop-control waits.
-  On expiry, killable work (a `PowerShell` process, a `Terminal.send` session) is actually terminated and confirmed before reporting.
+  On expiry, killable work (a `PowerShell` process, a `Terminal.run` session) is actually terminated and confirmed before reporting.
   In-process work that cannot be terminated is stated in `termination` as `killed=false`, `still_running=true`.
   An open approval prompt is not closed by the timeout, and that sub-call is not executed.
   Text results have no default size limit; they are truncated and marked `truncated` only when `max_text_chars_per_call` or `max_total_text_chars` is given.
   Image and audio payloads include the data only when `include_binary_payloads=true` is given.
 - Command execution is a single permission.
-  `Terminal.start` and `Terminal.send` have no separate rule and follow the `PowerShell` rule.
-  Legacy `Terminal.start`/`Terminal.send` rules apply only when there is no `PowerShell` rule, and in the GUI they are merged into the `PowerShell` rule.
-  In the safe preset, `Terminal.read`, `Terminal.status`, and `Terminal.list` are `allow`, and `Terminal.close` is `ask`.
+  `Terminal.open` and `Terminal.run` have no separate rule and follow the `PowerShell` rule.
+  Legacy `Terminal.open`/`Terminal.run` rules apply only when there is no `PowerShell` rule, and in the GUI they are merged into the `PowerShell` rule.
+  In the safe preset, `Terminal.result`, `Terminal.result`, `Terminal.list`, and `Terminal.list` are `allow`, and `Terminal.close` is `ask`.
 - A `Terminal` session keeps `cd` and environment variables into the next call.
   Without an explicit shell, it uses `[terminal] default_shell` (default `cmd`), which can be changed in the GUI Server tab and applies from the next session without a restart.
-  The `visible=true` mirror window is one-way.
+  Sessions open a one-way mirror window by default, and `visible=false` opens no window.
   Input into the window is not passed to the session, closing the window does not end the session, and `close` ends the session and the mirror window together.
-  `window_mode="interactive"` is the shell's own real console window, so a person can type commands into the same shell, and agent commands, output, and errors appear in both the window and the session buffer.
-  Closing an interactive window ends the shell; closing a mirror window only stops watching.
+  The interactive real-console mode was removed and `window_mode="interactive"` is an error.
+  `run` returns with the output on the completion signal, and `wait` recovers a completion from an offset without re-executing.
+  Sends on the same session are serialized, while other sessions and other tools run in parallel during a long `run`.
 - `/files` GET follows the `FileSystem.read` permission and PUT follows `FileSystem.write`.
   Overwrite is refused unless explicit, a SHA-256 mismatch fails, and a missing parent folder is not created.
   Bundle transfer covers 1 to 200 files; the source for the calling form is the [README](../README.md).
@@ -67,7 +68,7 @@ This document does not copy those descriptions; it records only the behavior tha
   Color is on only when stderr is a terminal; `NO_COLOR` or `TERM=dumb` turns it off, and `FORCE_COLOR` forces it on.
   `Batch` and `/files` bundles are shown with a box border, a bundle ID, and step numbers.
 - The source for the GUI authorization tab group composition is the [config GUI document](windows-mcp-config-gui.md).
-  Command execution is the single `PowerShell / Terminal.start/send` row, there is no `Batch` row, and the `ControlStatus` row is read-only.
+  Command execution is the single `PowerShell / Terminal.open/run` row, there is no `Batch` row, and the `ControlStatus` row is read-only.
 - GUI saving preserves unknown sections, keys, and the auth key, backs up the existing file, and then replaces it atomically.
   It does not rewrite the real config wholesale; it changes only the keys it was told to change.
 - Background execution defaults to `false`.
@@ -102,7 +103,7 @@ Restart the server with the new code, then check.
 - Check that `tools/list` contains only the intended tools and not the excluded `Registry` and `Process`.
   Also check that `Batch`, `Terminal`, and `HashId` are in the list.
 - Check `Batch` ordered execution, stopping at the first failure, stopping on an `expect` mismatch, and the termination report when the overall timeout expires.
-- Check `Terminal` session `cd` and environment-variable persistence, the default shell, the `visible` mirror window and the `window_mode="interactive"` real shell window, and `close`.
+- Check `Terminal` session `cd` and environment-variable persistence, the default shell, the default mirror window and `visible=false` hiding, `run` completion return, `wait` recovery, and `close`.
 - Check that the `Screenshot` schema has the window selector arguments.
   Also check occluded-window capture and the minimized-window error.
 - Check the control state and idle timeout with `ControlStatus`.

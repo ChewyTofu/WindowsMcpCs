@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Threading;
 
 // Black-box tests for WindowsMcpClient: run the built client against a stub
 // HTTP server and a fake Muse auth socket. Prints PASS/FAIL per case;
@@ -429,6 +430,239 @@ try
     };
     r = await RunClient(new[] { "--endpoint", endpoint, "list-tools" });
     Check("MCP error with null id", r.Exit == 1 && r.Err.Contains("boom"), r.Err);
+
+    // ---------- result file ----------
+    handler = McpHandler("""{"content":[{"type":"text","text":"full-result"}],"isError":false}""");
+    r = await RunClient(new[] { "--endpoint", endpoint, "call-tool",
+        "--name", "T", "--arguments-file", argsFile });
+    Check("result default stdout full", r.Exit == 0 &&
+        r.Out.Contains("full-result"), r.Out + r.Err);
+    var resultFile = Path.Combine(tmp.FullName, "result.json");
+    r = await RunClient(new[] { "--endpoint", endpoint,
+        "--result-file", resultFile, "call-tool",
+        "--name", "T", "--arguments-file", argsFile });
+    var summary = JsonNode.Parse(r.Out) as JsonObject;
+    Check("result file summary only on stdout",
+        r.Exit == 0 && summary?["success"]?.GetValue<bool>() == true &&
+        summary["size"]!.GetValue<long>() ==
+            new FileInfo(resultFile).Length &&
+        !r.Out.Contains("full-result") &&
+        File.ReadAllText(resultFile).Contains("full-result"),
+        r.Out + r.Err);
+    r = await RunClient(new[] { "--endpoint", endpoint,
+        "--result-file", resultFile, "call-tool",
+        "--name", "T", "--arguments-file", argsFile });
+    Check("result file overwrite refused",
+        r.Exit == 1 && r.Err.Contains("already exists"), r.Err);
+    r = await RunClient(new[] { "--endpoint", endpoint,
+        "--result-file", resultFile, "--overwrite-result", "call-tool",
+        "--name", "T", "--arguments-file", argsFile });
+    Check("result file overwrite explicit", r.Exit == 0, r.Err);
+
+    // ---------- parallel: overlap, order, failure isolation ----------
+    var spans = new System.Collections.Concurrent.ConcurrentDictionary<
+        string, (long Start, long End)>();
+    handler = async ctx =>
+    {
+        var msg = JsonNode.Parse(bodies[ctx]) as JsonObject;
+        var method = msg?["method"]?.GetValue<string>();
+        var id = msg?["id"]?.GetValue<int>() ?? 0;
+        if (method == "initialize")
+            await Respond(ctx, 200, RpcResult(id, """{"protocolVersion":"2025-11-25"}"""));
+        else if (method == "notifications/initialized")
+            await Respond(ctx, 202, "");
+        else
+        {
+            var marker = msg?["params"]?["arguments"]?["marker"]
+                ?.GetValue<string>() ?? "";
+            var start = Environment.TickCount64;
+            await Task.Delay(marker == "slow" ? 1500 : 100);
+            spans[marker] = (start, Environment.TickCount64);
+            if (marker == "fail")
+                await Respond(ctx, 200, RpcResult(id,
+                    """{"content":[],"isError":true}"""));
+            else
+                await Respond(ctx, 200, RpcResult(id,
+                    "{\"content\":[{\"type\":\"text\",\"text\":\"" +
+                    marker + "\"}],\"isError\":false}"));
+        }
+    };
+    var parallelCalls = WriteFile("parallel.json",
+        """[{"name":"T","arguments":{"marker":"slow"}},{"name":"T","arguments":{"marker":"fast"}},{"name":"T","arguments":{"marker":"fail"}}]""");
+    var parallelResultFile = Path.Combine(tmp.FullName, "parallel-result.json");
+    r = await RunClient(new[] { "--endpoint", endpoint,
+        "--result-file", parallelResultFile,
+        "parallel", "--calls-file", parallelCalls });
+    var parallelSummary = JsonNode.Parse(r.Out) as JsonObject;
+    var parallelDoc = JsonNode.Parse(
+        File.ReadAllText(parallelResultFile)) as JsonObject;
+    var parallelResults = parallelDoc?["results"] as JsonArray;
+    Check("parallel overlap slow and fast",
+        spans.TryGetValue("slow", out var slowSpan) &&
+        spans.TryGetValue("fast", out var fastSpan) &&
+        fastSpan.Start < slowSpan.End && fastSpan.End < slowSpan.End,
+        string.Join(";", spans.Select(kv =>
+            $"{kv.Key}:{kv.Value.Start}-{kv.Value.End}")));
+    Check("parallel order and failure isolation",
+        r.Exit == 1 &&
+        parallelSummary?["completed"]?.GetValue<int>() == 2 &&
+        parallelSummary["failed"]?.GetValue<int>() == 1 &&
+        parallelResults is { Count: 3 } &&
+        parallelResults[0]?["index"]?.GetValue<int>() == 0 &&
+        parallelResults[0]?["status"]?.GetValue<string>() == "ok" &&
+        parallelResults[1]?["index"]?.GetValue<int>() == 1 &&
+        parallelResults[1]?["status"]?.GetValue<string>() == "ok" &&
+        parallelResults[2]?["index"]?.GetValue<int>() == 2 &&
+        parallelResults[2]?["status"]?.GetValue<string>() == "error",
+        r.Out + r.Err + File.ReadAllText(parallelResultFile));
+
+    // ---------- Terminal wait / timeout alignment / recovery ----------
+    var terminalModes = new List<string>();
+    var terminalBehavior = "disconnect";
+    var waitCalls = 0;
+    string? runCommandId = null;
+    string? resultCommandId = null;
+    handler = async ctx =>
+    {
+        var msg = JsonNode.Parse(bodies[ctx]) as JsonObject;
+        var method = msg?["method"]?.GetValue<string>();
+        var id = msg?["id"]?.GetValue<int>() ?? 0;
+        if (method == "initialize")
+        {
+            await Respond(ctx, 200, RpcResult(id, """{"protocolVersion":"2025-11-25"}"""));
+            return;
+        }
+        if (method == "notifications/initialized")
+        {
+            await Respond(ctx, 202, "");
+            return;
+        }
+        var mode = msg?["params"]?["arguments"]?["mode"]
+            ?.GetValue<string>() ?? "";
+        lock (gate) terminalModes.Add(mode);
+        if (mode == "run")
+            runCommandId = msg?["params"]?["arguments"]?["command_id"]
+                ?.GetValue<string>();
+        if (mode == "result")
+            resultCommandId = msg?["params"]?["arguments"]?["command_id"]
+                ?.GetValue<string>() ?? resultCommandId;
+        string Result(string structured) =>
+            "{\"content\":[],\"isError\":false,\"structuredContent\":" +
+            structured + "}";
+        switch (mode)
+        {
+            case "list":
+                await Respond(ctx, 200, RpcResult(id,
+                    Result("""{"sessions":[{"session_id":"work","output_offset":42}]}""")));
+                break;
+            case "run" when terminalBehavior == "disconnect":
+                ctx.Response.Abort();
+                break;
+            case "run" when terminalBehavior == "slow":
+                await Task.Delay(2500);
+                await Respond(ctx, 200, RpcResult(id,
+                    Result("""{"completed":true,"output":"slow-send"}""")));
+                break;
+            case "result":
+                var waitOffset = msg?["params"]?["arguments"]?["offset"]
+                    ?.GetValue<int>() ?? -1;
+                var call = Interlocked.Increment(ref waitCalls);
+                if (terminalBehavior.StartsWith("segment-"))
+                {
+                    var seg = msg?["params"]?["arguments"]?["timeout_seconds"]
+                        ?.GetValue<double>() ?? 0;
+                    await Task.Delay(TimeSpan.FromSeconds(seg));
+                }
+                if (terminalBehavior == "segment-disconnect" && call == 2)
+                {
+                    ctx.Response.Abort();
+                    break;
+                }
+                var done = terminalBehavior switch
+                {
+                    "segment-complete" => call >= 3,
+                    "segment-never" => false,
+                    "segment-disconnect" => call >= 3,
+                    _ => true,
+                };
+                await Respond(ctx, 200, RpcResult(id,
+                    Result("{\"completed\":" +
+                        (done ? "true" : "false") +
+                        ",\"timed_out\":" + (done ? "false" : "true") +
+                        ",\"output\":\"recovered-" + waitOffset + "\"}")));
+                break;
+            default:
+                await Respond(ctx, 200, RpcResult(id, Result("{}")));
+                break;
+        }
+    };
+    var sendArgs = WriteFile("terminal-send.json",
+        """{"mode":"run","session_id":"work","command":"echo hi","timeout_seconds":30}""");
+    terminalBehavior = "disconnect";
+    lock (gate) terminalModes.Clear();
+    r = await RunClient(new[] { "--endpoint", endpoint, "call-tool",
+        "--name", "Terminal", "--arguments-file", sendArgs });
+    Check("terminal disconnect recovers with result, run once",
+        r.Exit == 0 && r.Out.Contains("recovered-") &&
+        terminalModes.Count(m => m == "run") == 1 &&
+        terminalModes.Contains("list") &&
+        terminalModes.Contains("result") &&
+        runCommandId is { Length: > 0 } &&
+        resultCommandId == runCommandId &&
+        r.Err.Contains("without re-sending"),
+        r.Out + r.Err + string.Join(",", terminalModes));
+    // Explicit shorter client timeout: respected, warned, recovered.
+    terminalBehavior = "slow";
+    lock (gate) terminalModes.Clear();
+    r = await RunClient(new[] { "--endpoint", endpoint,
+        "--timeout-seconds", "1", "call-tool",
+        "--name", "Terminal", "--arguments-file", sendArgs });
+    Check("terminal explicit short timeout warns and recovers",
+        r.Exit == 0 && r.Out.Contains("recovered-") &&
+        resultCommandId == runCommandId &&
+        r.Err.Contains("explicit client timeout") &&
+        terminalModes.Count(m => m == "run") == 1,
+        r.Out + r.Err + string.Join(",", terminalModes));
+    // wait immediate return through the client.
+    var waitArgs = WriteFile("terminal-wait.json",
+        """{"mode":"result","session_id":"work","offset":42,"timeout_seconds":30}""");
+    r = await RunClient(new[] { "--endpoint", endpoint, "call-tool",
+        "--name", "Terminal", "--arguments-file", waitArgs });
+    Check("terminal result immediate through client",
+        r.Exit == 0 && r.Out.Contains("recovered-42"), r.Out + r.Err);
+
+    // Segmented wait: renewal until completion, total bound, and a
+    // disconnect between renewals. Segment 1s, totals a few seconds.
+    var segmentWaitArgs = WriteFile("terminal-wait-segment.json",
+        """{"mode":"result","session_id":"work","offset":42,"timeout_seconds":10}""");
+    terminalBehavior = "segment-complete";
+    waitCalls = 0;
+    r = await RunClient(new[] { "--endpoint", endpoint,
+        "--result-segment-seconds", "1", "call-tool",
+        "--name", "Terminal", "--arguments-file", segmentWaitArgs });
+    Check("terminal segmented result completes on renewal",
+        r.Exit == 0 && r.Out.Contains("recovered-42") && waitCalls == 3,
+        r.Out + r.Err + $" waitCalls={waitCalls}");
+    var segmentTotalArgs = WriteFile("terminal-wait-total.json",
+        """{"mode":"result","session_id":"work","offset":42,"timeout_seconds":2}""");
+    terminalBehavior = "segment-never";
+    waitCalls = 0;
+    r = await RunClient(new[] { "--endpoint", endpoint,
+        "--result-segment-seconds", "1", "call-tool",
+        "--name", "Terminal", "--arguments-file", segmentTotalArgs });
+    Check("terminal segmented result total bound",
+        r.Exit == 0 && r.Out.Contains("\"timed_out\":true") &&
+        waitCalls == 2,
+        r.Out + r.Err + $" waitCalls={waitCalls}");
+    terminalBehavior = "segment-disconnect";
+    waitCalls = 0;
+    r = await RunClient(new[] { "--endpoint", endpoint,
+        "--result-segment-seconds", "1", "call-tool",
+        "--name", "Terminal", "--arguments-file", segmentWaitArgs });
+    Check("terminal segmented result disconnect between renewals",
+        r.Exit == 0 && r.Out.Contains("recovered-42") && waitCalls == 3 &&
+        r.Err.Contains("renewing result"),
+        r.Out + r.Err + $" waitCalls={waitCalls}");
 
     // ---------- file transfer ----------
     var uploadSource = WriteFile("up.bin", "hello-upload");

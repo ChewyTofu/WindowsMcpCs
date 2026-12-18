@@ -155,6 +155,20 @@ client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<호스트>/m
   소켓이 없거나 자격 증명 배치가 Bearer 헤더가 아니면 명확한 오류로 실패합니다.
   프록시가 필요한 환경에서는 `--proxy <url>`(또는 환경 변수 `WINDOWS_MCP_PROXY`)로 줍니다.
 - 제한 시간은 요청마다 기본 300초이며 `--timeout-seconds <초>`로 바꿉니다.
+  클라이언트는 폴링하지 않습니다.
+  요청 하나를 서버가 완료까지 붙잡고, 클라이언트 프로세스는 소켓 응답을 이벤트로 기다립니다.
+  `Terminal` `run`과 `result`, 그리고 `Batch`에서는 HTTP 제한이 서버 완료 제한보다 길어지게 자동으로 늘립니다.
+  호출자가 더 짧은 제한을 명시하면 그 제한을 존중하고 경고를 출력합니다.
+  `run` 응답을 잃으면 명령을 재전송하지 않고, `run` 전에 상태 조회로 확보한 오프셋으로 `result`를 불러 회수합니다.
+  순서가 필요한 작업은 순차 호출이나 서버 `Batch`를 씁니다.
+  서로 독립인 호출만 `parallel --calls-file <json>`으로 한 클라이언트 프로세스 안에서 동시에 보내며, 결과는 제출 순서를 유지하고 하나가 실패해도 나머지 결과와 실패가 구분돼 돌아옵니다.
+  결과는 기본으로 표준 출력에 즉시 반환합니다.
+  큰 결과는 `--result-file <파일>`로 전체를 원자적으로 파일에 쓰고 표준 출력에는 파일 경로·크기·성공/실패 요약만 냅니다.
+  기존 결과 파일은 기본으로 덮어쓰지 않으며, `--overwrite-result`를 명시할 때만 교체합니다.
+  VM에서 백그라운드 실행 명령이 약 607초에 SIGTERM으로 종료된 관측이 반복됐습니다.
+  보장된 한계값은 아니지만, 긴 대기는 한 번의 HTTP 대기를 구간으로 나눠 전체 제한 시간까지 `result`를 갱신 호출합니다.
+  구간은 `--result-segment-seconds`로 바꾸는 기본 240초이며, 갱신은 같은 오프셋 기준 회수일 뿐 명령을 재실행하지 않습니다.
+  전체 제한은 호출자가 `timeout_seconds`로 지정하고, 무한 대기는 없습니다.
 - 정의된 동작(2026-12-18 검사에서 확정, `tests/WindowsMcpClient.Tests`가 고정합니다):
   알 수 없는 명령·옵션, 중복 옵션, 명령에 맞지 않는 옵션(`download`의 `--overwrite` 등)은
   네트워크나 자격 증명 조회 전에 오류로 거부합니다.
@@ -175,6 +189,7 @@ client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<호스트>/m
 ```cmd
 client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<호스트>/mcp call-tool --name <도구> --arguments-file <인자.json>
 client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<호스트>/mcp batch --calls-file <호출.json>
+client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<호스트>/mcp parallel --calls-file <독립호출.json>
 client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<호스트>/mcp upload --local-path <파일> --remote-path <경로> [--overwrite]
 client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<호스트>/mcp download --remote-path <경로> --local-path <파일>
 client\bin\Release\net10.0\WindowsMcpClient.exe --endpoint https://<호스트>/mcp upload-many --manifest-file <목록.json> [--overwrite]
@@ -235,15 +250,41 @@ sha256 일치가 성공했습니다. 설정 파일 토큰과 환경 변수 토�
 - **묶음 실행 `Batch`**: 여러 도구 호출을 한 요청으로 순서대로 실행하고 결과 묶음을 한 번에 반환합니다.
   각 하위 호출은 따로 보낸 것과 똑같이 권한, 지연, 화면 조작권 검사를 거칩니다.
 - **지속 터미널 세션 `Terminal`**: cmd/PowerShell 프로세스를 서버 안에 계속 살려 두어 `cd`와 환경변수, 오래 실행되는 프로그램이 다음 호출까지 유지됩니다.
-  `visible=true` 창은 한 방향 표시인 `mirror`(기본값)와 사람이 같은 셸에 직접 칠 수 있는 실제 콘솔 창 `interactive` 중 고릅니다.
-  `send`는 세션 시작 때 설치되는 셸 통합(OSC 133 프롬프트 신호: PowerShell 프롬프트 함수, cmd `PROMPT` 문자열)이 완료를 알릴 때 출력과 `completed`를 돌려줍니다.
+  세션은 기본으로 한 방향 표시인 mirror 창을 열어 사람이 눈으로 볼 수 있게 하고, `visible=false`면 창 없이 엽니다.
+  실제 콘솔 창을 공유하는 interactive 모드는 제거됐습니다.
+  `window_mode="interactive"`를 주면 제거됐다는 오류가 돌아오고, 상태 결과의 `window_mode`와 helper 필드도 없어졌습니다.
+  `run`는 세션 시작 때 설치되는 셸 통합(OSC 133 프롬프트 신호: PowerShell 프롬프트 함수, cmd `PROMPT` 문자열)이 완료를 알릴 때 출력과 `completed`를 돌려줍니다.
   종료 코드 `command_exit_code`는 PowerShell에서만 오며, cmd 프롬프트 문자열에는 종료 코드가 없어 `null`입니다.
   세션 안에서 프롬프트를 바꾸면 완료 신호가 깨집니다.
   완료 대기는 `timeout_seconds`로 제한하며 기본값은 300초입니다.
   `wait_seconds`는 같은 제한의 옛 이름이며, 더 이상 출력이 조용해질 때까지 기다린다는 뜻이 아닙니다.
-  제한을 넘으면 그때까지 출력과 `completed=false`, `timed_out=true`, `running=true`를 돌려주고 명령은 세션에서 계속 실행되며, 이후 출력은 `read`로 가져옵니다.
+  제한을 넘으면 그때까지 출력과 `completed=false`, `timed_out=true`, `running=true`를 돌려주고 명령은 세션에서 계속 실행됩니다.
+  정상 흐름은 `open`·`list`·`run`·`close`만으로 이뤄집니다.
+  `result`는 평소 에이전트 흐름용이 아니라 클라이언트 내부 복구·구간 갱신 경로입니다.
+  클라이언트가 죽은 경우의 수동 회수를 위해 모드 자체는 유지합니다.
+  `result` 모드는 명령을 다시 보내지 않고 시작 오프셋부터 완료까지 기다려 출력과 종료 코드를 회수합니다.
+  오프셋은 제어 문자열을 걷어낸 깨끗한 출력 버퍼 기준입니다.
+  `run`과 기본 `result`는 자기 명령 구간을 소비합니다.
+  완료 반환 시 소비 커서(`consume_cursor`)가 완료 지점까지 전진해 다음 `run`과 기본 `result`가 소비된 구간을 다시 내보내지 않습니다.
+  보관 버퍼 자체는 상한 안에서 유지되므로, 명시 오프셋 `result`로는 소비된 구간도 재조회할 수 있습니다.
+  상한을 넘어 버려진 오래된 구간은 `truncated=true`로 표시됩니다.
+  원본 스트림 바이트 위치가 아니며, `run`·`result`가 모두 같은 깨끗한 버퍼를 읽습니다.
+  `run` 시간 초과 뒤나 응답을 잃은 뒤에는 `command_id`로 `result`를 부르는 것이 기본 복구 경로입니다.
+  `run`는 호출자가 지정한 `command_id`를 받을 수 있고, 클라이언트는 보내기 전에 ID를 만들어 응답을 잃어도 같은 ID로 회수합니다.
+  같은 세션에서 중복 `command_id`는 거부됩니다.
+  명령 기록은 세션당 최대 1000개까지 보관하고 오래된 완료 기록부터 만료되며, 만료됐거나 없는 ID는 명시 오류입니다.
+  오프셋 지정 `result`는 보조 경로로 유지됩니다.
+  명령 기록 상태는 `running`, `completed`, `delivered`로 구분되고, `result` 응답의 `already_delivered`가 이미 전달된 기록인지 표시합니다.
+  서버는 클라이언트 수신 여부를 알 수 없어 완전한 중복 차단은 불가능합니다.
+  응답 유실 회수를 위해 보관 범위 안에서는 이미 전달된 출력도 재조회할 수 있습니다.
+  `run` 진행 중 `result`를 병렬 호출하면 같은 완료 이벤트를 기다리며, 중복 반환이 있을 수 있습니다.
+  연결이 끊겨도 셸 명령은 죽지 않고 세션 버퍼와 완료 기록이 출력을 보관합니다.
+  서버 자체가 재시작돼 세션 버퍼가 사라진 경우에는 결과를 알 수 없으며, 명령을 자동 재실행하지 않습니다.
+  같은 세션의 완료 대기 `run`는 도착 순서대로 직렬화되고, 다른 세션과 다른 도구 요청은 긴 `run` 중에도 병렬로 처리됩니다.
+  서브에이전트가 병렬로 일할 때는 각 에이전트가 자기 클라이언트를 돌리고 세션을 에이전트별로 분리 배정합니다.
+  같은 세션을 공유하면 명령 순서와 출력 귀속이 보장되지 않습니다.
   `timeout_seconds=0`을 명시하면 입력만 하고 즉시 돌아옵니다.
-  명령 실행은 하나의 권한이라 `Terminal.start`와 `Terminal.send`는 별도 규칙 없이 `PowerShell` 규칙을 따릅니다.
+  명령 실행은 하나의 권한이라 `Terminal.open`와 `Terminal.run`는 별도 규칙 없이 `PowerShell` 규칙을 따릅니다.
 - **가려진 창 캡처 `Screenshot`**: 지정한 창만 다른 창에 가려져 있어도 캡처합니다.
   최소화된 창은 명시 없이는 조용히 복원하지 않으며, 권한은 기존 `Screenshot` 규칙을 따릅니다.
 - **화면 조작권 자동 해제**: 바깥 호출이 끝나는 즉시 조작권이 사라집니다.
@@ -270,7 +311,7 @@ GUI에는 해시 도구를 넣지 않았습니다.
 ## 인가
 
 도구와 도구 모드마다 `allow`/`allow+control`/`ask`/`ask+control`/`deny` 중 하나를 정하고, 규칙이 없으면 거부됩니다.
-`Terminal.start/send`는 `PowerShell` 규칙을 따르고, Batch 단계마다 인가가 적용됩니다.
+`Terminal.open/run`는 `PowerShell` 규칙을 따르고, Batch 단계마다 인가가 적용됩니다.
 `ask` 승인 창이 열려 있는 동안에는 ControlStatus 외 호출이 거부되고, 승인 창은 마스킹된 인자를 보여주며 Enter로 승인되지 않습니다.
 인가 설정은 호출마다 다시 읽고, 파일이 사라지거나 깨지면 닫힌 쪽으로 실패합니다.
 leaf 규칙, 상속, 프리셋, 최종값 해석을 포함한 config 모델의 원본은 [config GUI 문서](GenDocs/windows-mcp-config-gui.ko.md)입니다.

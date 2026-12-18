@@ -246,29 +246,86 @@ public static class SystemTests
             bigText.Length == TerminalSessions.MaxReturnChars &&
             bigStart == 5 && bigTrunc);
 
-        // Terminal send completion: OSC 133 shell integration (pure)
-        Check("terminal osc parse with code",
-            TerminalSessions.TryParseOscCompletion(
-                "out\u001b]133;D;5\u001b\\PS> ", out var oscCode) &&
-            oscCode == 5);
-        Check("terminal osc parse cmd no code",
-            TerminalSessions.TryParseOscCompletion(
-                "out\u001b]133;D\u001b\\C:\\>", out var cmdCode) &&
-            cmdCode == null);
+        // Terminal completion: incremental OSC 133 parser (pure).
+        // The parser must find the completion signal no matter where
+        // the pipe chunk boundary falls, for both terminators.
+        (string Text, List<long?> Codes) ParseChunks(params string[] chunks)
+        {
+            var parser = new Osc133Parser();
+            var text = new System.Text.StringBuilder();
+            var codes = new List<long?>();
+            foreach (var chunk in chunks)
+                parser.Feed(chunk, t => text.Append(t), c => codes.Add(c));
+            return (text.ToString(), codes);
+        }
+        var signalSt = "out\u001b]133;D;5\u001b\\PS> ";
+        var splitOk = true;
+        for (var cut = 0; cut <= signalSt.Length; cut++)
+        {
+            var (t, codes) = ParseChunks(signalSt[..cut], signalSt[cut..]);
+            if (t != "outPS> " || codes.Count != 1 || codes[0] != 5)
+                splitOk = false;
+        }
+        Check("terminal osc split at every position (ST)", splitOk);
+        var signalBel = "out\u001b]133;D\u0007C:\\>";
+        splitOk = true;
+        for (var cut = 0; cut <= signalBel.Length; cut++)
+        {
+            var (t, codes) = ParseChunks(signalBel[..cut], signalBel[cut..]);
+            if (t != "outC:\\>" || codes.Count != 1 || codes[0] != null)
+                splitOk = false;
+        }
+        Check("terminal osc split at every position (BEL, cmd no code)",
+            splitOk);
+        var bytewise = ParseChunks(signalSt.Select(c => c.ToString()).ToArray());
+        Check("terminal osc bytewise chunks",
+            bytewise.Text == "outPS> " && bytewise.Codes.Count == 1 &&
+            bytewise.Codes[0] == 5);
         Check("terminal osc prompt start is not completion",
-            !TerminalSessions.TryParseOscCompletion(
-                "\u001b]133;A\u001b\\PS> ", out _));
-        Eq("terminal strip osc",
-            TerminalSessions.StripOsc(
-                "a\u001b]133;D;0\u001b\\b"), "ab");
+            ParseChunks("\u001b]133;A\u001b\\PS> ").Codes.Count == 0);
+        Check("terminal osc exit code zero",
+            ParseChunks("\u001b]133;D;0\u0007").Codes is [0]);
+        Check("terminal osc exit code large",
+            ParseChunks("\u001b]133;D;3000000000\u0007").Codes is [3000000000L]);
+        Check("terminal osc malformed code no completion",
+            ParseChunks("a\u001b]133;D;garbage\u0007b") is
+                { Text: "ab", Codes.Count: 0 });
+        Check("terminal osc other sequence passes through",
+            ParseChunks("a\u001b]0;title\u0007b").Text ==
+                "a\u001b]0;title\u0007b");
+        Check("terminal osc color sequence passes through",
+            ParseChunks("a\u001b[31mred\u001b[0mb").Text ==
+                "a\u001b[31mred\u001b[0mb");
+        var longOsc133 = "a\u001b]133;D;" + new string('9', 5000) +
+            "\u0007b\u001b]133;D;7\u0007c";
+        var longParsed = ParseChunks(longOsc133);
+        Check("terminal osc overlong 133 discarded, next still parsed",
+            longParsed.Text == "abc" && longParsed.Codes is [7]);
+        var longOther = "a\u001b]8;;" + new string('u', 5000) + "\u0007b";
+        Check("terminal osc overlong other passes through",
+            ParseChunks(longOther).Text == longOther);
         Check("terminal powershell prompt function",
-            TerminalSessions.PowerShellPromptFunction("C:\\tmp\\e.txt")
-                .Contains("133;D;"));
+            TerminalSessions.PowerShellPromptFunction().Contains("133;D;"));
         Eq("terminal cmd prompt command",
             TerminalSessions.CmdPromptCommand,
             "prompt $E]133;D$E\\$E]133;A$E\\$P$G");
+        // Offsets are clean-buffer offsets: the parser strips the
+        // OSC 133 signal as it consumes the stream, so the completion
+        // position counts only clean text, never raw control bytes.
+        var cleanParser = new Osc133Parser();
+        var cleanText = new System.Text.StringBuilder();
+        var cleanCompletionAt = -1;
+        cleanParser.Feed("ab\u001b]133;D;0\u0007cd",
+            t => cleanText.Append(t),
+            _ => cleanCompletionAt = cleanText.Length);
+        Check("terminal completion offset is clean-buffer based",
+            cleanText.ToString() == "abcd" && cleanCompletionAt == 2,
+            $"text={cleanText} at={cleanCompletionAt}");
+        Check("terminal visible default is mirror",
+            TerminalSessions.ResolveVisible(null) &&
+            !TerminalSessions.ResolveVisible(false));
 
-        // Terminal send completion: live hidden sessions
+        // Terminal run completion: live hidden sessions
         TerminalSendTests(Check, Eq).GetAwaiter().GetResult();
 
         // FileSystem round trips in a temp directory
@@ -366,122 +423,308 @@ public static class SystemTests
         Action<string, object?, object?> eq)
     {
         var terminals = new TerminalSessions();
-        var cmd = terminals.Start("cmd", null, "test-send-cmd");
+        var cmd = terminals.Open("cmd", null, "test-run-cmd", false);
         try
         {
-            var fast = await terminals.Send(cmd.Id, "echo hello-send");
-            check("terminal send fast completes",
+            check("terminal hidden session has no window",
+                TerminalSessions.Status(cmd)["visible"]!.GetValue<bool>() == false &&
+                TerminalSessions.Status(cmd)["viewer_pid"] == null, "");
+            var fast = await terminals.Run(cmd.Id, "echo hello-send");
+            check("terminal run fast completes (first prompt not mistaken)",
                 (bool)fast["completed"]! &&
                 fast["command_exit_code"] == null &&
                 fast["output"]!.GetValue<string>().Contains("hello-send") &&
                 !fast["output"]!.GetValue<string>().Contains("133;D"),
                 fast.ToJsonString());
-            var fail = await terminals.Send(cmd.Id, "cmd /c exit 7");
+            // wait with a past offset returns the same completion at once.
+            var waited = await terminals.Result(cmd.Id,
+                (int)fast["offset"]!, 0);
+            check("terminal result past completion immediate",
+                (bool)waited["completed"]! &&
+                waited["output"]!.GetValue<string>().Contains("hello-send") &&
+                (int)waited["completion_offset"]! ==
+                    (int)fast["completion_offset"]!,
+                waited.ToJsonString());
+            // Consume cursor: completion advanced it, a default wait
+            // does not re-emit the consumed range, and an explicit
+            // offset wait re-queries it from the retained buffer.
+            check("terminal consume cursor advanced on send",
+                (int)fast["consume_cursor"]! ==
+                    (int)fast["completion_offset"]!,
+                fast.ToJsonString());
+            var defaultWait = await terminals.Result(cmd.Id, null, 0);
+            check("terminal default result does not repeat consumed",
+                !(bool)defaultWait["completed"]!,
+                defaultWait.ToJsonString());
+            var requery = await terminals.Result(cmd.Id,
+                (int)fast["offset"]!, 0);
+            check("terminal explicit offset result re-queries consumed",
+                (bool)requery["completed"]! &&
+                requery["output"]!.GetValue<string>()
+                    .Contains("hello-send"),
+                requery.ToJsonString());
+            check("terminal slice old range truncated",
+                TerminalSessions.Slice("abc", 100, 0).Truncated, "");
+            // command_id: exact record recovery, duplicate rejection,
+            // unknown/expired id error.
+            var byId = await terminals.Run(cmd.Id,
+                "echo by-id-line", 30, "cmd-1");
+            var byIdWait = await terminals.Result(cmd.Id, null, 0, "cmd-1");
+            check("terminal command_id result recovers exact record",
+                (bool)byId["completed"]! &&
+                byId["command_state"]!.GetValue<string>() == "delivered" &&
+                !(bool)byId["already_delivered"]! &&
+                (bool)byIdWait["completed"]! &&
+                (bool)byIdWait["already_delivered"]! &&
+                byIdWait["command_state"]!.GetValue<string>() ==
+                    "delivered" &&
+                byIdWait["output"]!.GetValue<string>()
+                    .Contains("by-id-line") &&
+                byIdWait["command_id"]!.GetValue<string>() == "cmd-1",
+                byIdWait.ToJsonString());
+            var dupError = "";
+            try
+            {
+                await terminals.Run(cmd.Id, "echo dup", 30, "cmd-1");
+            }
+            catch (ArgumentException e) { dupError = e.Message; }
+            check("terminal command_id duplicate rejected",
+                dupError.Contains("already used"), dupError);
+            var unknownError = "";
+            try { await terminals.Result(cmd.Id, null, 0, "no-such-id"); }
+            catch (ArgumentException e) { unknownError = e.Message; }
+            check("terminal command_id unknown or expired error",
+                unknownError.Contains("unknown or expired") &&
+                unknownError.Contains("1000"), unknownError);
+            var timedById = await terminals.Run(cmd.Id,
+                "ping -n 3 127.0.0.1 >nul & echo id-late", 1, "cmd-2");
+            var recoveredById = await terminals.Result(cmd.Id, null, 30,
+                "cmd-2");
+            check("terminal command_id timeout then result recovery",
+                !(bool)timedById["completed"]! &&
+                (bool)recoveredById["completed"]! &&
+                recoveredById["output"]!.GetValue<string>()
+                    .Contains("id-late"),
+                recoveredById.ToJsonString());
+            // Parallel result during a run waits on the same
+            // completion event; both return the output (duplicate
+            // delivery is possible by design, see tool description).
+            var parallelRun = terminals.Run(cmd.Id,
+                "ping -n 3 127.0.0.1 >nul & echo parallel-result", 30,
+                "cmd-3");
+            var parallelResult = terminals.Result(cmd.Id, null, 30,
+                "cmd-3");
+            var both = await Task.WhenAll(parallelRun, parallelResult);
+            check("terminal result parallel with run same completion",
+                both.All(r => (bool)r["completed"]! &&
+                    r["output"]!.GetValue<string>()
+                        .Contains("parallel-result")),
+                both[0].ToJsonString() + both[1].ToJsonString());
+            // Lost-response assumption: re-query after delivery still
+            // returns the output, marked already_delivered.
+            var requeryDelivered = await terminals.Result(cmd.Id, null,
+                0, "cmd-3");
+            check("terminal result requery after delivered",
+                (bool)requeryDelivered["already_delivered"]! &&
+                requeryDelivered["output"]!.GetValue<string>()
+                    .Contains("parallel-result"),
+                requeryDelivered.ToJsonString());
+            var fail = await terminals.Run(cmd.Id, "cmd /c exit 7");
             // cmd prompt strings carry no exit code: completion is
             // signalled, command_exit_code stays null.
-            check("terminal send cmd failure completes no code",
+            check("terminal run cmd failure completes no code",
                 (bool)fail["completed"]! &&
                 fail["command_exit_code"] == null,
                 fail.ToJsonString());
-            await terminals.Send(cmd.Id, "set WMCP_SEND_TEST=kept");
-            var kept = await terminals.Send(cmd.Id, "echo %WMCP_SEND_TEST%");
-            check("terminal send state persists",
+            await terminals.Run(cmd.Id, "set WMCP_SEND_TEST=kept");
+            var kept = await terminals.Run(cmd.Id, "echo %WMCP_SEND_TEST%");
+            check("terminal run state persists",
                 kept["output"]!.GetValue<string>().Contains("kept"),
                 kept.ToJsonString());
+            await terminals.Run(cmd.Id, "cd \\");
+            var pwd = await terminals.Run(cmd.Id, "cd");
+            check("terminal run cd persists",
+                pwd["output"]!.GetValue<string>().Contains(":\\"),
+                pwd.ToJsonString());
+            // Consecutive commands each complete on their own signal.
+            var consecutiveOk = true;
+            for (var i = 0; i < 5; i++)
+            {
+                var one = await terminals.Run(cmd.Id, $"echo seq-{i}");
+                consecutiveOk &= (bool)one["completed"]! &&
+                    one["output"]!.GetValue<string>().Contains($"seq-{i}") &&
+                    (i == 0 || !one["output"]!.GetValue<string>()
+                        .Contains($"seq-{i - 1}"));
+            }
+            check("terminal run consecutive commands", consecutiveOk, "");
+            // Long output: completion still detected, return capped.
+            var longOut = await terminals.Run(cmd.Id,
+                "for /L %i in (1,1,3000) do @echo long-line-%i-0123456789",
+                60);
+            check("terminal run long output completes capped",
+                (bool)longOut["completed"]! && (bool)longOut["truncated"]! &&
+                longOut["output"]!.GetValue<string>().Length <=
+                    TerminalSessions.MaxReturnChars,
+                longOut["output"]!.GetValue<string>().Length.ToString());
             // Slow command with a silent middle: completion, not
             // quietness, decides the return.
-            var slow = await terminals.Send(cmd.Id,
+            var slow = await terminals.Run(cmd.Id,
                 "ping -n 3 127.0.0.1 >nul & echo slow-done", 30);
-            check("terminal send slow completes",
+            check("terminal run slow completes",
                 (bool)slow["completed"]! &&
                 slow["output"]!.GetValue<string>().Contains("slow-done"),
                 slow.ToJsonString());
-            // Timeout: returns output so far, command keeps running,
-            // later read sees the rest.
-            var timed = await terminals.Send(cmd.Id,
+            // Timeout: returns output so far, command keeps running;
+            // wait from the run offset recovers the completion and
+            // read sees the rest, without re-sending.
+            var timed = await terminals.Run(cmd.Id,
                 "ping -n 4 127.0.0.1 >nul & echo late-done", 1);
-            check("terminal send timeout reports running",
+            check("terminal run timeout reports running",
                 !(bool)timed["completed"]! && (bool)timed["timed_out"]! &&
                 (bool)timed["running"]!,
                 timed.ToJsonString());
-            var deadline = DateTimeOffset.Now.AddSeconds(15);
-            var seenLate = false;
-            while (DateTimeOffset.Now < deadline && !seenLate)
-            {
-                await Task.Delay(500);
-                seenLate = terminals.Read(cmd.Id, 0)["output"]!
-                    .GetValue<string>().Contains("late-done");
-            }
-            check("terminal send timeout output arrives later", seenLate, "");
-            // Input-only explicit 0 returns at once.
-            var inputOnly = await terminals.Send(cmd.Id,
+            var recovered = await terminals.Result(cmd.Id,
+                (int)timed["offset"]!, 30);
+            check("terminal result after timeout recovers completion",
+                (bool)recovered["completed"]! &&
+                recovered["output"]!.GetValue<string>().Contains("late-done"),
+                recovered.ToJsonString());
+            check("terminal result peek sees output",
+                (await terminals.Result(cmd.Id,
+                    (int)timed["offset"]!, 0))["output"]!
+                    .GetValue<string>().Contains("late-done"), "");
+            // Input-only explicit 0 returns at once; wait then collects.
+            var inputStart = TerminalSessions.Status(cmd)["output_offset"]!
+                .GetValue<int>();
+            var inputOnly = await terminals.Run(cmd.Id,
                 "echo input-only-line", 0);
-            check("terminal send input-only",
+            check("terminal run input-only",
                 !(bool)inputOnly["completed"]! &&
                 !(bool)inputOnly["timed_out"]!,
                 inputOnly.ToJsonString());
+            var inputWaited = await terminals.Result(cmd.Id, inputStart, 30);
+            check("terminal result after input-only",
+                (bool)inputWaited["completed"]! &&
+                inputWaited["output"]!.GetValue<string>()
+                    .Contains("input-only-line"),
+                inputWaited.ToJsonString());
             var negError = "";
-            try { await terminals.Send(cmd.Id, "echo x", -1); }
+            try { await terminals.Run(cmd.Id, "echo x", -1); }
             catch (ArgumentException e) { negError = e.Message; }
-            check("terminal send negative timeout rejected",
+            check("terminal run negative timeout rejected",
                 negError.Contains("timeout_seconds"), negError);
+            var waitNegError = "";
+            try { await terminals.Result(cmd.Id, -1, 1); }
+            catch (ArgumentException e) { waitNegError = e.Message; }
+            check("terminal result negative offset rejected",
+                waitNegError.Contains("offset"), waitNegError);
+            var missingError = "";
+            try { await terminals.Result("no-such-session", 0, 1); }
+            catch (ArgumentException e) { missingError = e.Message; }
+            check("terminal result missing session names restart unknown",
+                missingError.Contains("unknown") &&
+                missingError.Contains("not re-executed"), missingError);
+
+            // Same-session concurrent sends serialize in order: the
+            // second command is written only after the first completes.
+            var firstTask = terminals.Run(cmd.Id,
+                "ping -n 3 127.0.0.1 >nul & echo first-done", 30);
+            var secondTask = terminals.Run(cmd.Id, "echo second-done", 30);
+            var first = await firstTask;
+            var second = await secondTask;
+            check("terminal same-session sends serialized",
+                (bool)first["completed"]! && (bool)second["completed"]! &&
+                first["output"]!.GetValue<string>().Contains("first-done") &&
+                second["output"]!.GetValue<string>().Contains("second-done") &&
+                !second["output"]!.GetValue<string>().Contains("first-done"),
+                first.ToJsonString() + second.ToJsonString());
         }
         finally { terminals.Close(cmd.Id); }
 
-        var ps = terminals.Start("powershell", null, "test-send-ps");
+        var ps = terminals.Open("powershell", null, "test-run-ps", false);
         try
         {
-            var ok = await terminals.Send(ps.Id,
+            var ok = await terminals.Run(ps.Id,
                 "Write-Output ps-hello", 30);
-            check("terminal send powershell completes",
+            check("terminal run powershell completes",
                 (bool)ok["completed"]! &&
-                (int)ok["command_exit_code"]! == 0 &&
+                (long)ok["command_exit_code"]! == 0 &&
                 ok["output"]!.GetValue<string>().Contains("ps-hello"),
                 ok.ToJsonString());
-            var bad = await terminals.Send(ps.Id,
+            var bad = await terminals.Run(ps.Id,
                 "cmd /c exit 5", 30);
-            check("terminal send powershell failure exit code",
+            check("terminal run powershell failure exit code",
                 (bool)bad["completed"]! &&
-                (int)bad["command_exit_code"]! == 5,
+                (long)bad["command_exit_code"]! == 5,
                 bad.ToJsonString());
         }
         finally { terminals.Close(ps.Id); }
 
-        // Interactive console and mirror sessions complete the same way.
-        var interactive = terminals.Start("cmd", null,
-            "test-send-interactive", null, "interactive");
+        // Mirror visible session completes the same way.
+        var mirror = terminals.Open("cmd", null,
+            "test-run-mirror", true);
         try
         {
-            var done = await terminals.Send(interactive.Id,
-                "echo interactive-done", 30);
-            check("terminal send interactive completes",
-                (bool)done["completed"]! &&
-                done["output"]!.GetValue<string>()
-                    .Contains("interactive-done") &&
-                !done["output"]!.GetValue<string>()
-                    .Contains("133;D"),
-                done.ToJsonString());
-        }
-        finally { terminals.Close(interactive.Id); }
-        var mirror = terminals.Start("cmd", null,
-            "test-send-mirror", true, "mirror");
-        try
-        {
-            var done = await terminals.Send(mirror.Id,
+            var done = await terminals.Run(mirror.Id,
                 "echo mirror-done", 30);
-            check("terminal send mirror completes",
+            check("terminal run mirror completes",
                 (bool)done["completed"]! &&
+                TerminalSessions.Status(mirror)["visible"]!
+                    .GetValue<bool>() &&
                 done["output"]!.GetValue<string>().Contains("mirror-done"),
                 done.ToJsonString());
         }
         finally { terminals.Close(mirror.Id); }
 
+        // Parallel sessions + disconnect recovery: a long command on
+        // one session does not block another session, and losing the
+        // run response (never awaiting it) does not kill or re-run
+        // the command; wait from the pre-run offset recovers it and
+        // the counter file proves exactly one execution.
+        var counter = Path.Combine(Path.GetTempPath(),
+            "windowsmcpcs-counter-" + Guid.NewGuid().ToString("N") + ".txt");
+        var longSession = terminals.Open("cmd", null,
+            "test-run-long", false);
+        var otherSession = terminals.Open("cmd", null,
+            "test-run-other", false);
+        try
+        {
+            var preOffset = TerminalSessions.Status(longSession)
+                ["output_offset"]!.GetValue<int>();
+            var longTask = terminals.Run(longSession.Id,
+                $"ping -n 4 127.0.0.1 >nul & echo ran>>\"{counter}\" " +
+                "& echo long-done", 30);
+            var other = await terminals.Run(otherSession.Id,
+                "echo other-done", 30);
+            check("terminal other session parallel during long send",
+                (bool)other["completed"]! && !longTask.IsCompleted &&
+                other["output"]!.GetValue<string>().Contains("other-done"),
+                other.ToJsonString());
+            var recovered = await terminals.Result(longSession.Id,
+                preOffset, 30);
+            var longResult = await longTask;
+            var runs = File.Exists(counter)
+                ? File.ReadAllLines(counter).Length : 0;
+            check("terminal disconnect result recovers exactly once",
+                (bool)recovered["completed"]! &&
+                recovered["output"]!.GetValue<string>()
+                    .Contains("long-done") &&
+                (bool)longResult["completed"]! && runs == 1,
+                $"runs={runs} " + recovered.ToJsonString());
+        }
+        finally
+        {
+            terminals.Close(longSession.Id);
+            terminals.Close(otherSession.Id);
+            try { File.Delete(counter); } catch { }
+        }
+
         // Command ending the shell completes with the shell exit code.
-        var dying = terminals.Start("cmd", null, "test-send-exit");
-        var exited = await terminals.Send(dying.Id, "exit 3", 30);
-        check("terminal send shell exit completes",
+        var dying = terminals.Open("cmd", null, "test-run-exit", false);
+        var exited = await terminals.Run(dying.Id, "exit 3", 30);
+        check("terminal run shell exit completes",
             (bool)exited["completed"]! &&
-            (int)exited["command_exit_code"]! == 3,
+            (long)exited["command_exit_code"]! == 3,
             exited.ToJsonString());
         terminals.Close(dying.Id);
     }
