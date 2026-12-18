@@ -1,3 +1,4 @@
+<!-- h:c3a398 -->
 # WindowsMcpCs
 
 [한국어](README.ko.md)
@@ -14,6 +15,7 @@ This document does not repeat that procedure.
 Per-tool arguments and calling conventions are not copied into this document.
 Their source is the tool description and `inputSchema` the server returns from `tools/list`.
 
+<!-- h:757e67 -->
 ## The whole picture
 
 Muse runs in its own VM and sends tool calls over Tailscale to the WindowsMcpCs server on this PC.
@@ -45,6 +47,7 @@ flowchart LR
 | Bundled work    | `Batch` and `Terminal` bundle calls and sessions.                               |
 | Configuration   | Modes and permissions are set and saved in the config GUI.                      |
 
+<!-- h:10b31e -->
 ## Run
 
 The server, config GUI, and tests target `net10.0-windows`; the client and the HashId module target `net10.0`.
@@ -78,6 +81,7 @@ transfer `/files`, `/files/batch/upload`, `/files/batch/download`,
 wire-compatible with the existing VM client. `/files` is authorized
 per file as `FileSystem.read`/`FileSystem.write`.
 
+<!-- h:38a8e1 -->
 ## Config keys, CLI options, and environment variables
 
 The server config file is `~/.windows-mcp/config.toml` by default; `serve --config <path>` selects another file.
@@ -119,6 +123,7 @@ Some behavior tuning is environment-only.
 
 The hash tool CLI options are `--registry-root <folder>` (before the command), `define`'s `--repo <repository>`, `--audience <agent|user>` (default `agent`), and `--id <hash>`, `expand`/`substitute`'s `--write`, and `convert`/`assign`'s `--pair <file>` and `--substitute`.
 
+<!-- h:306ca0 -->
 ## Client
 
 `client/` holds `WindowsMcpClient`, the agent client that calls this server.
@@ -240,6 +245,7 @@ the builds.
 A tokenless client `list-tools` was rejected by the running local server
 with HTTP 401.
 
+<!-- h:a21647 -->
 ## Why it changed
 
 The existing structure could only enable or exclude whole tools.
@@ -331,6 +337,7 @@ So the following was changed:
 - **Console logs**: tool calls, Batch steps, Terminal sessions, and file transfers are logged to the server console.
   Secret values are redacted.
 
+<!-- h:08b257 -->
 ## Tools
 
 All existing tools (desktop view and control, command execution, files, clipboard, and more) plus the hash tool `HashId` as a separate module (`src/HashId`).
@@ -346,6 +353,7 @@ config or the `registry_root` call argument. Read commands
 commands follow the `FileSystem.write` authorization rule.
 There is no separate `HashId.*` rule.
 
+<!-- h:288099 -->
 ## Authorization
 
 Each tool and tool mode gets one of `allow`/`allow+control`/`ask`/`ask+control`/`deny`, and no rule means deny.
@@ -358,6 +366,7 @@ Desktop-control ownership goes through a consent countdown (10 s by default) wit
 The overlay is a glow that fades inward from the screen edges and breathes in brightness; state is distinguished by color.
 Blue means AI is controlling, amber means consent or takeover is pending, and the capture flash is a separate orange-red glow.
 
+<!-- h:e5b7c4 -->
 ## Creating the config file with the GUI
 
 The C# GUI in `tools/WindowsMcpConfigGui` in this repository is the source of the configuration.
@@ -372,12 +381,14 @@ Pick a mode on the left and check each tool's permission and final value in the 
 
 ![Config GUI Authorization tab](GenDocs/images/config-gui-authorization.png)
 
+<!-- h:f8881a -->
 ## Known limitations
 
 - The Firefox IA2 DOM fallback is not reproduced; Chromium DOM and the
   UIA tree are provided.
 - Fuzzy matching (App launch/switch, Process list) is an approximation and may differ at the boundaries.
 
+<!-- h:6a3365 -->
 ## Document list
 
 - For users: [Windows-MCP Authorization Config GUI](GenDocs/User/windows-mcp-config-gui.md): how to use the config GUI.
@@ -387,6 +398,7 @@ Pick a mode on the left and check each tool's permission and final value in the 
 - For agents: [Troubleshooting](GenDocs/Agent/troubleshooting/windows-mcp.md): confirmed problems and workarounds.
 - For agents: [AGENTS.md](AGENTS.md): agent rules and this repository's structure and boundaries.
 
+<!-- h:9969ad -->
 ## Tests
 
 ```cmd

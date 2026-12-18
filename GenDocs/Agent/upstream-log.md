@@ -1,3 +1,4 @@
+<!-- h:9bf709 -->
 # Upstream log
 
 [한국어](upstream-log.ko.md)
@@ -11,11 +12,13 @@ An upstream change is reviewed as a diff, and the approved behavior is implement
 The procedure is in [AGENTS.md](../../AGENTS.md).
 This document records only whether each commit was applied and why.
 
+<!-- h:76d4a4 -->
 ## Porting baseline
 
 - The six upstream commits already applied to the Python fork at porting time (2026-12-18) are listed below, and their behavior is included in this repository.
 - Later upstream commits have not been reviewed yet.
 
+<!-- h:3f4d0b -->
 ## Applied
 
 | Upstream commit | Change                            | Status                              |
@@ -30,6 +33,7 @@ This document records only whether each commit was applied and why.
 The test counts above are from when they were applied to the Python fork.
 In this repository the same behavior is verified by the full test runner passing.
 
+<!-- h:2f6725 -->
 ## Not yet applied
 
 None.

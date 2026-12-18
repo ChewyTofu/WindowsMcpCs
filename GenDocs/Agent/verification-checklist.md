@@ -1,3 +1,4 @@
+<!-- h:05c29e -->
 # Verification Checklist
 
 [한국어](verification-checklist.ko.md)

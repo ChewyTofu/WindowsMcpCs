@@ -3,9 +3,11 @@ using System.Text.Json.Nodes;
 
 /// <summary>
 /// HashId JSON-document tests: markdown -> JSON original (order +
-/// sections keyed by hash) -> clean markdown round-trip identity,
-/// ko/en sharing hashes via --pair, define substitution notation
-/// [[h:id]], user-document refusal, registry update/check/get over
+/// sections keyed by hash) -> markdown with heading hash comments
+/// round-trip identity, notation never entering title/body, ko/en
+/// sharing hashes via --pair, define stored as [[h:id]] in JSON and
+/// kept visible as [[h:id]] in rendered markdown, user-document
+/// conversion, registry update/check/get over
 /// JSON documents. No desktop required.
 /// </summary>
 public static class HashIdTests
@@ -73,10 +75,45 @@ public static class HashIdTests
                 string.Join(",", order));
 
             var (renderCode, rendered) = RunHash(Reg("render", koJson));
-            var clean = md;
-            Check("round-trip markdown-json-markdown identity",
+            var clean = md
+                .Replace("# Title\n", $"<!-- h:{order[0]} -->\n# Title\n")
+                .Replace("## First\n", $"<!-- h:{order[1]} -->\n## First\n")
+                .Replace("## Second\n", $"<!-- h:{order[2]} -->\n## Second\n");
+            Check("render carries heading hash comments",
                 renderCode == 0 && rendered == clean,
                 rendered == clean ? "" : $"rendered=[{rendered}]");
+
+            // Round-trip: rendered markdown converts back to the same
+            // hashes, notation never enters title/body, and a second
+            // round-trip is identical (no accumulation).
+            File.WriteAllText(koMd, rendered, new UTF8Encoding(false));
+            var (backCode, _) = RunHash(Reg("convert", koMd, koJson));
+            var backDoc = JsonNode.Parse(File.ReadAllText(koJson))!.AsObject();
+            var backOrder = backDoc["order"]!.AsArray()
+                .Select(n => n!.GetValue<string>()).ToList();
+            Check("round-trip keeps hashes, notation not in json",
+                backCode == 0 && backOrder.SequenceEqual(order) &&
+                !File.ReadAllText(koJson).Contains("<!-- h:"),
+                string.Join(",", backOrder));
+            var (_, renderedAgain) = RunHash(Reg("render", koJson));
+            Check("round-trip markdown-json-markdown identity",
+                renderedAgain == rendered);
+
+            // Title changed by hand: heading hash still wins.
+            File.WriteAllText(koMd,
+                rendered.Replace("## First", "## Renamed"),
+                new UTF8Encoding(false));
+            var (renameCode, _) = RunHash(Reg("convert", koMd, koJson));
+            var renameDoc = JsonNode.Parse(File.ReadAllText(koJson))!.AsObject();
+            var renameOrder = renameDoc["order"]!.AsArray()
+                .Select(n => n!.GetValue<string>()).ToList();
+            Check("hash kept when title changed",
+                renameCode == 0 && renameOrder.SequenceEqual(order) &&
+                renameDoc["sections"]!.AsObject()[order[1]]!["title"]!
+                    .GetValue<string>() == "Renamed",
+                string.Join(",", renameOrder));
+            File.WriteAllText(koMd, rendered, new UTF8Encoding(false));
+            RunHash(Reg("convert", koMd, koJson));
 
             // ko/en same section, same hash via --pair
             var enMd = Path.Combine(repo, "doc.md");
@@ -104,8 +141,47 @@ public static class HashIdTests
                 subCode == 0 && subText.Contains($"[[h:{defineId}]]") &&
                 !subText.Contains($"[[{defineId}]]"));
             var (_, renderedSub) = RunHash(Reg("render", koJson));
-            Check("render expands define back to clean markdown",
-                renderedSub == clean);
+            var cleanSub = clean.Replace("body one", $"[[h:{defineId}]]");
+            Check("render keeps define hash visible, value not expanded",
+                renderedSub == cleanSub,
+                renderedSub == cleanSub ? "" : renderedSub);
+
+            // Round-trip with define reference: identical, and the
+            // notation never accumulates in title/body.
+            File.WriteAllText(koMd, renderedSub, new UTF8Encoding(false));
+            var (subBackCode, _) = RunHash(Reg("convert", koMd, koJson));
+            var (_, renderedSub2) = RunHash(Reg("render", koJson));
+            Check("define reference round-trip identity",
+                subBackCode == 0 && renderedSub2 == renderedSub);
+
+            // Unknown hash reference: check reports it as a problem.
+            File.WriteAllText(koMd,
+                renderedSub.Replace($"[[h:{defineId}]]", "[[h:ffffff]]"),
+                new UTF8Encoding(false));
+            RunHash(Reg("convert", koMd, koJson));
+            RunHash(Reg("update"));
+            var (unknownRefCode, unknownRefOut) = RunHash(Reg("check"));
+            Check("check reports unknown hash reference",
+                unknownRefCode != 0 &&
+                unknownRefOut.Contains("unknown reference [[h:ffffff]]"),
+                unknownRefOut.Trim());
+            File.WriteAllText(koMd, renderedSub, new UTF8Encoding(false));
+            RunHash(Reg("convert", koMd, koJson));
+            RunHash(Reg("update"));
+
+            // Notation inside code is literal, not notation.
+            var codeMd = Path.Combine(repo, "code.ko.md");
+            var codeJson = Path.Combine(repo, "code.ko.hash.json");
+            File.WriteAllText(codeMd,
+                "# Code\n\n`[[h:ffffff]]`\n\n" +
+                "```\n## not a heading <!-- h:ffffff -->\n```\n",
+                new UTF8Encoding(false));
+            var (codeCode, _) = RunHash(Reg("convert", codeMd, codeJson));
+            Check("notation in code ignored",
+                codeCode == 0 &&
+                File.ReadAllText(codeJson).Contains("[[h:ffffff]]"));
+            File.Delete(codeMd);
+            File.Delete(codeJson);
 
             // registry update/check/get over JSON documents
             File.Delete(koMd);
@@ -120,7 +196,7 @@ public static class HashIdTests
                 checkOut.Trim());
             var (getCode, getOut) = RunHash(Reg("get", order[2]));
             Check("get section title and body",
-                getCode == 0 && getOut.Contains("## Second") &&
+                getCode == 0 && getOut.Contains($"<!-- h:{order[2]} -->\n## Second") &&
                 getOut.Contains("body two"),
                 getOut.Trim());
 
@@ -178,14 +254,36 @@ public static class HashIdTests
                 emptyCheckOut.Contains("2 problems"),
                 emptyCheckOut.Trim());
 
-            // user documents carry no hashes: convert refuses
+            // heading-less first section: standalone hash comment
+            var preMd = Path.Combine(repo, "pre.ko.md");
+            var preJson = Path.Combine(repo, "pre.ko.hash.json");
+            File.WriteAllText(preMd, "preamble\n\n# Head\n\nbody\n",
+                new UTF8Encoding(false));
+            RunHash(Reg("convert", preMd, preJson));
+            var (_, preRendered) = RunHash(Reg("render", preJson));
+            File.WriteAllText(preMd, preRendered, new UTF8Encoding(false));
+            var (preBackCode, _) = RunHash(Reg("convert", preMd, preJson));
+            var (_, preRendered2) = RunHash(Reg("render", preJson));
+            Check("heading-less section round-trip identity",
+                preBackCode == 0 && preRendered2 == preRendered &&
+                !File.ReadAllText(preJson).Contains("<!-- h:"),
+                preRendered.Replace("\n", "|"));
+            File.Delete(preMd);
+            File.Delete(preJson);
+
+            // user documents convert too, with heading hashes
             var userMd = Path.Combine(repo, "user.ko.md");
+            var userJson = Path.Combine(repo, "user.ko.hash.json");
             File.WriteAllText(userMd,
                 "# User\n\n> 대상: 사용자용 문서입니다.\n\n## A\n\nx\n",
                 new UTF8Encoding(false));
-            var (userCode, _) = RunHash(Reg(
-                "convert", userMd, Path.Combine(repo, "user.ko.hash.json")));
-            Check("user document convert refused", userCode != 0);
+            var (userCode, _) = RunHash(Reg("convert", userMd, userJson));
+            var (_, userRendered) = RunHash(Reg("render", userJson));
+            Check("user document converts with heading hashes",
+                userCode == 0 && userRendered.Contains("<!-- h:") &&
+                userRendered.Contains("# User"));
+            File.Delete(userMd);
+            File.Delete(userJson);
 
             // assign gives fresh ids
             File.WriteAllText(enMd, "# T\n\n## A\n\nx\n",

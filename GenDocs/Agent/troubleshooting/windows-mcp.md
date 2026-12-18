@@ -1,3 +1,4 @@
+<!-- h:8ace0b -->
 # Troubleshooting
 
 [한국어](windows-mcp.ko.md)
@@ -9,6 +10,7 @@
 This records only confirmed problems, their causes, and workarounds.
 Verification procedure is in [Port verification](../port-verification.md).
 
+<!-- h:e63662 -->
 ## Window capture
 
 When several windows share a title, do not pick the capture target by title alone.
@@ -20,6 +22,7 @@ The cause was a JSON value backed by a C# `int` not answering a `long` conversio
 `window_hwnd` is now read as `IntPtr` and `pid` as `int`, and handles above the Int32 range are accepted.
 The running server does not have this fix until it is restarted.
 
+<!-- h:3a08eb -->
 ## Server does not start
 
 If the port set in the config is already in use, startup is refused with an error of the form `Failed to bind to address http://[::]:<configured port>: address already in use`.
@@ -31,6 +34,7 @@ A hidden or detached launch with no visible console window is refused as a backg
 The default is `allow_background = false`.
 To run in the background, turn on Background run in the config GUI Server tab, save, and restart.
 
+<!-- h:ebe9ce -->
 ## Server restart and Release build copy failure
 
 While the server is running, `windows-mcp-cs.exe`, `HashId.dll`, and related files are locked, and the Release build fails at the copy step (MSB3026, MSB3027).
@@ -62,6 +66,7 @@ The restart order is:
 
 4. The agent verifies the new build is running through the connection and a tool call.
 
+<!-- h:2b0bbb -->
 ## Terminal window focus and command contamination
 
 Confirmed 2026-12-18: opening an interactive session stole the user's keyboard focus, and keys typed at that moment merged into the first command (`lecho`, `34543echo`; reproduced 1 in 10).
@@ -71,6 +76,7 @@ Before every `send` injection the input queue is flushed and the current prompt 
 Downside: input the person typed but had not submitted yet is deleted before the agent command runs.
 The fix does not apply to a running server until it is restarted.
 
+<!-- h:2a33d4 -->
 ## Interactive session helper died and send fails
 
 Confirmed 2026-12-18: the interactive session `client-build` showed `alive=true` in the list, but `send` failed with an error that the interactive console helper had exited (exit code 2).

@@ -1,3 +1,4 @@
+<!-- h:8ace0b -->
 # 문제 해결
 
 [English](windows-mcp.md)
@@ -9,6 +10,7 @@
 확인된 문제의 원인과 우회 방법만 적습니다.
 검증 절차는 [포팅 검증](../port-verification.ko.md)에 있습니다.
 
+<!-- h:e63662 -->
 ## 창 캡처
 
 같은 제목의 창이 여러 개이면 제목만으로 캡처 대상을 정하지 않습니다.
@@ -20,6 +22,7 @@
 지금은 `window_hwnd`를 `IntPtr`로, `pid`를 `int`로 읽고, Int32 범위를 넘는 핸들도 받습니다.
 서버를 재시작하기 전에는 실행 중인 서버에 이 수정이 적용되지 않습니다.
 
+<!-- h:3a08eb -->
 ## 서버가 시작되지 않음
 
 config에 설정된 포트가 이미 사용 중이면 `Failed to bind to address http://[::]:<설정된 포트>: address already in use` 형태의 오류로 시작이 거부됩니다.
@@ -31,6 +34,7 @@ config에 설정된 포트가 이미 사용 중이면 `Failed to bind to address
 기본값이 `allow_background = false`이기 때문입니다.
 백그라운드로 돌리려면 config GUI Server 탭에서 Background run을 켜서 저장한 뒤 다시 시작합니다.
 
+<!-- h:ebe9ce -->
 ## 서버 재시작과 Release 빌드 복사 실패
 
 서버가 실행 중이면 `windows-mcp-cs.exe`와 `HashId.dll` 등이 잠겨 Release 빌드가 복사 단계(MSB3026, MSB3027)에서 실패합니다.
@@ -62,6 +66,7 @@ config에 설정된 포트가 이미 사용 중이면 `Failed to bind to address
 
 4. 에이전트가 연결과 도구 호출로 새 빌드가 도는지 확인합니다.
 
+<!-- h:2b0bbb -->
 ## 터미널 창 포커스와 명령 오염
 
 2026-12-18에 확인된 문제: interactive 세션을 열면 새 콘솔 창이 사용자 키보드 포커스를 빼앗았고, 그 순간 친 키가 첫 명령 앞에 붙어 `lecho`, `34543echo`처럼 오염됐습니다(10회 중 1회 재현).
@@ -71,6 +76,7 @@ config에 설정된 포트가 이미 사용 중이면 `Failed to bind to address
 단점: 사용자가 쳐 두었지만 아직 제출하지 않은 입력은 에이전트 명령 전에 삭제됩니다.
 서버를 재시작하기 전에는 실행 중인 서버에 이 수정이 적용되지 않습니다.
 
+<!-- h:2a33d4 -->
 ## interactive 세션의 helper가 죽어 send가 실패함
 
 2026-12-18에 확인된 문제: interactive 세션 `client-build`가 목록에서 `alive=true`로 보였지만 `send`는 interactive console helper가 종료됐다는 오류(exit code 2)로 실패했습니다.

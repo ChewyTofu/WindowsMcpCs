@@ -1,3 +1,4 @@
+<!-- h:d6635f -->
 # 포팅 검증
 
 [English](port-verification.md)
@@ -13,6 +14,7 @@ upstream 반영, 도구·모드 추가, 권한·config 구조 변경 뒤에 전�
 도구 인자와 호출 방법의 원본은 `tools/list`의 도구 설명과 `inputSchema`입니다.
 이 문서는 그 설명을 복사하지 않고, 깨지면 안 되는 동작과 확인 절차만 적습니다.
 
+<!-- h:5976a0 -->
 ## 불변 조건
 
 - 모든 도구 호출은 authorization gate를 거칩니다.
@@ -82,6 +84,7 @@ upstream 반영, 도구·모드 추가, 권한·config 구조 변경 뒤에 전�
   `[control]` 설정은 enabled/idle_timeout_seconds/consent_countdown_seconds입니다.
   화면 조작권은 바깥 호출이 끝나는 즉시 해제되고, `Batch` 안에서는 단계 사이에 풀리지 않습니다.
 
+<!-- h:66f9b2 -->
 ## 테스트
 
 저장소 루트에서 테스트 러너와 GUI 셀프테스트를 실행합니다.
@@ -96,6 +99,7 @@ dotnet run --project tools\WindowsMcpConfigGui -c Release -- --self-test
 
 upstream 변경을 반영했으면 그 변경이 요구하는 동작을 테스트 러너 케이스로 추가해 확인합니다.
 
+<!-- h:562508 -->
 ## 라이브 확인
 
 서버를 새 코드로 재시작한 뒤 확인합니다.
@@ -114,6 +118,7 @@ upstream 변경을 반영했으면 그 변경이 요구하는 동작을 테스�
 - config ACL에서 제한 계정 `muse`가 config를 읽고 쓸 수 있는지 확인합니다.
   config GUI가 `muse` 계정으로 저장해야 하므로 읽기 전용으로 만들지 않습니다.
 
+<!-- h:26670f -->
 ## 새 도구·모드 추가
 
 새 도구나 기존 도구의 새 mode를 추가하면 다음을 함께 갱신합니다.

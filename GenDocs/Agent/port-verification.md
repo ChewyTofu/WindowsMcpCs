@@ -1,3 +1,4 @@
+<!-- h:d6635f -->
 # Porting Verification
 
 [한국어](port-verification.ko.md)
@@ -13,6 +14,7 @@ If even one item cannot be checked, do not report it as passing; record the unch
 The source of truth for tool arguments and calling conventions is the tool descriptions and `inputSchema` from `tools/list`.
 This document does not copy those descriptions; it records only the behavior that must not break and the verification procedure.
 
+<!-- h:5976a0 -->
 ## Invariants
 
 - Every tool call passes through the authorization gate.
@@ -82,6 +84,7 @@ This document does not copy those descriptions; it records only the behavior tha
   The `[control]` settings are enabled/idle_timeout_seconds/consent_countdown_seconds.
   Desktop control is released as soon as the outer call ends, and inside a `Batch` it is not released between steps.
 
+<!-- h:66f9b2 -->
 ## Tests
 
 Run the test runner and the GUI self-test from the repository root.
@@ -96,6 +99,7 @@ dotnet run --project tools\WindowsMcpConfigGui -c Release -- --self-test
 
 If upstream changes were incorporated, add the behavior those changes require as a test runner case and verify it.
 
+<!-- h:562508 -->
 ## Live Checks
 
 Restart the server with the new code, then check.
@@ -114,6 +118,7 @@ Restart the server with the new code, then check.
 - Check that the config ACL lets the restricted `muse` account read and write the config.
   It is not made read-only because the config GUI must save it as `muse`.
 
+<!-- h:26670f -->
 ## Adding a Tool or Mode
 
 When adding a new tool or a new mode of an existing tool, update the following together.

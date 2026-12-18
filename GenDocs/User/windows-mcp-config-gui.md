@@ -1,3 +1,4 @@
+<!-- h:080c2c -->
 # Windows-MCP Authorization Config GUI
 
 [한국어](windows-mcp-config-gui.ko.md)
@@ -69,6 +70,7 @@ The auth key is masked by default.
   An existing `Development` mode, user-created modes, and other modes already present in a loaded config are preserved.
   They can be renamed and deleted normally.
 
+<!-- h:5453b3 -->
 ## Permission model
 
 A mode only has `extends` plus per-tool rules.
@@ -165,12 +167,14 @@ The server rejects both rules.
 
 This editor does not change ACLs.
 
+<!-- h:8f03ae -->
 ## Build
 
 ```cmd
 dotnet build -c Release
 ```
 
+<!-- h:9c9f2f -->
 ## Self-test
 
 It generates a sample config.
@@ -184,6 +188,7 @@ It also checks preservation of unknown keys/sections, atomic save, and TOML roun
 dotnet run -c Release -- --self-test
 ```
 
+<!-- h:1aa10b -->
 ## Server settings
 
 The **Server** tab edits `[server]` transport (`stdio` / `sse` / `streamable-http`), host, port, and auth key.

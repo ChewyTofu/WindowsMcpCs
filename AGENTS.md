@@ -1,3 +1,4 @@
+<!-- h:a6aae7 -->
 # AGENTS.md
 
 [한국어](AGENTS.ko.md)
@@ -6,6 +7,7 @@
 
 > Audience: this document is for agents.
 
+<!-- h:bcccc6 -->
 ## Common rules
 
 - The top-level work rules are the [work rules](https://github.com/ChewyTofu/muse-local-setup-log/blob/main/GenDocs/work-rules.md).
@@ -16,6 +18,7 @@
 - Do not copy common rules into this document.
 - Before working, actually read muse-local-setup-log's `AGENTS.ko.md`, `GenDocs/work-rules.ko.md`, and this document.
 
+<!-- h:39f9db -->
 ## Structure of this project
 
 - This repository is the C# MCP server providing PC desktop tools and command execution.
@@ -81,6 +84,7 @@
 - Do not hardcode paths.
   Config path, port, and hash registry location come from arguments or config.
 
+<!-- h:de0169 -->
 ## Work boundaries
 
 - The server is assumed to run under the restricted Windows account `muse`.
@@ -98,6 +102,7 @@
 - Desktop control is released only immediately when the outer call ends, or by `Ctrl+Alt+Shift+Backspace`.
   Do not record mouse movement, button, or wheel input, or general keyboard input, as user activity that releases control or blocks the next acquisition.
 
+<!-- h:0eee40 -->
 ## Upstream commit procedure
 
 Handle upstream commits one at a time in chronological order, without skipping steps.
@@ -114,11 +119,13 @@ Review the upstream diff, then implement the approved behavior here in C#.
    If applying or verifying after approval fails, stop there and report.
 5. **Record**: record applied or skipped, the reason, and test results in `GenDocs/Agent/upstream-log.ko.md` and the English `upstream-log.md`.
 
+<!-- h:75505e -->
 ## Port verification
 
 After reflecting an upstream change or changing tools, modes, authorization, or config structure, check the whole [port verification](GenDocs/Agent/port-verification.md) procedure.
 Do not judge success from related tests alone.
 
+<!-- h:dc4aa8 -->
 ## Verification checklist
 
 Pre-commit checks follow the [verification checklist](GenDocs/Agent/verification-checklist.md).

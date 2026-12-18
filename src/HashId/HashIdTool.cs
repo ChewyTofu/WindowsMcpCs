@@ -2,11 +2,20 @@
 //
 // The original document is JSON: "order" lists section IDs in document
 // order and "sections" maps each ID to {level, title, body}. The hash
-// belongs to the whole section; the title only represents it. Clean
-// markdown with no hashes is rendered (output) from that JSON.
-// String replacement (define) inside title/body is written
-// "[[h:a1b2c3]]" -- the h: prefix keeps it apart from the common
-// wiki-link "[[...]]" notation.
+// belongs to the whole section; the title only represents it.
+// Rendered markdown carries each section hash as an HTML comment
+// line immediately before its heading, "<!-- h:a1b2c3 -->" then
+// "## Title" (a standalone comment line for the heading-less first
+// section), so GitHub heading anchors stay clean, a person can
+// edit the markdown and convert it back without losing hashes, and
+// GitHub renders the original text with the comment invisible.
+// String replacement (define) is written "[[h:a1b2c3]]" in both
+// JSON and rendered markdown: the hash itself stays visible and
+// the value is looked up in the registry or with get/expand, never
+// expanded into the markdown. Convert strips the heading notation
+// from the title and keeps only the hash, so repeated round-trips
+// never accumulate notation. Notation inside fenced code blocks or
+// inline code is not notation.
 // An ID is a stable random 6-character lowercase hex string assigned
 // once; it is not a content hash, so editing text never changes it.
 //
@@ -20,7 +29,9 @@
 // Nothing else is cached: title and body live in the document itself.
 // The location is a plain value, never a define ID, so get can open
 // the document and return the section by its hash key directly.
-// User documents carry no hashes; check enforces that.
+// Every managed document, user documents included, carries section
+// hashes; template copy blocks inside documents stay unpolluted
+// because notation inside code blocks is never notation.
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -32,7 +43,7 @@ namespace HashId;
 public sealed class HashIdException(string message) : Exception(message);
 
 internal sealed record SectionItem(string Id, string Repository, string Document,
-    string Title, string Body);
+    string Title, string Body, int Level);
 
 internal sealed record JsonSection(string Id, int Level, string Title, string Body);
 
@@ -50,6 +61,9 @@ public static partial class HashIdTool
     [GeneratedRegex("^[0-9a-f]{6}$")] private static partial Regex IdRe();
     [GeneratedRegex(@"^(#{1,6})\s+(.*\S)\s*$")] private static partial Regex HeadingAnyRe();
     [GeneratedRegex(@"\[\[h:([0-9a-f]{6})\]\]")] private static partial Regex RefRe();
+    [GeneratedRegex(@"^(.*\S)\s+<!-- h:([0-9a-f]{6}) -->$")] private static partial Regex HeadingHashRe();
+    [GeneratedRegex(@"^<!-- h:([0-9a-f]{6}) -->\s*$")] private static partial Regex StandaloneHashRe();
+    [GeneratedRegex(@"(`+)(.+?)\1", RegexOptions.Singleline)] private static partial Regex InlineCodeRe();
 
     public static int Run(string[] args)
     {
@@ -239,13 +253,30 @@ public static partial class HashIdTool
             {
                 var text = File.ReadAllText(path, Encoding.UTF8);
                 var aud = AudienceOf(text);
-                if (aud is null) { skipped++; continue; }
                 var rel = Path.GetRelativePath(repoRoot, path).Replace('\\', '/');
-                if (aud == "user")
+                var jsonPath = Regex.Replace(path, @"\.md$", ".hash.json");
+                if (aud is null && !File.Exists(jsonPath))
                 {
-                    foreach (Match m in RefRe().Matches(text))
-                        problems.Add($"user document carries hash [[h:{m.Groups[1].Value}]]: {repo}/{rel}");
+                    skipped++;
                     continue;
+                }
+                // Markdown beside its JSON original must carry the
+                // same section hashes in the same order, so a hand
+                // edit that drops or changes a heading hash is
+                // caught instead of silently reassigning sections.
+                if (File.Exists(jsonPath))
+                {
+                    try
+                    {
+                        var marked = SplitMarkdown(text)
+                            .Select(part => part.Id).ToList();
+                        var expected = LoadJsonDocument(jsonPath).Sections
+                            .Select(sec => (string?)sec.Id).ToList();
+                        if (!marked.SequenceEqual(expected))
+                            problems.Add(
+                                $"markdown heading hashes differ from json: {repo}/{rel}");
+                    }
+                    catch (HashIdException) { /* reported in json scan */ }
                 }
             }
             foreach (var path in IterHashJson(repoRoot))
@@ -258,11 +289,10 @@ public static partial class HashIdTool
                     problems.Add($"{ex.Message}: {repo}/{rel}");
                     continue;
                 }
-                if (doc.Audience == "user")
-                {
-                    problems.Add($"user document carries hashes: {repo}/{rel}");
-                    continue;
-                }
+                var mdPath = Regex.Replace(path, @"\.hash\.json$", ".md");
+                var aud = File.Exists(mdPath)
+                    ? AudienceOf(File.ReadAllText(mdPath, Encoding.UTF8)) ?? "agent"
+                    : doc.Audience;
                 var pair = Regex.Replace(rel, @"\.ko\.hash\.json$|\.hash\.json$", "");
                 var key = $"{repo}/{pair}";
                 foreach (var sec in doc.Sections)
@@ -272,8 +302,8 @@ public static partial class HashIdTool
                     seen.TryAdd(sec.Id, key);
                     foreach (Match m in RefRe().Matches(sec.Title + sec.Body))
                         referenced.Add(m.Groups[1].Value);
-                    found[(repo, "agent")].Add(
-                        new SectionItem(sec.Id, repo, rel, sec.Title, sec.Body));
+                    found[(repo, aud)].Add(
+                        new SectionItem(sec.Id, repo, rel, sec.Title, sec.Body, sec.Level));
                 }
             }
         }
@@ -353,11 +383,19 @@ public static partial class HashIdTool
         var repos = LoadConfig(root);
         var scan = Scan(repos);
         var problems = scan.Problems;
-        foreach (var items in scan.Found.Values)
-            foreach (var it in items)
-                if (string.IsNullOrWhiteSpace(it.Body))
+        // Empty leaf sections are problems; a heading whose body is
+        // only deeper subsections is a parent, not empty.
+        foreach (var docItems in scan.Found.Values
+                     .SelectMany(items => items)
+                     .GroupBy(it => $"{it.Repository}/{it.Document}"))
+        {
+            var list = docItems.ToList();
+            for (var i = 0; i < list.Count; i++)
+                if (string.IsNullOrWhiteSpace(list[i].Body) &&
+                    (i + 1 >= list.Count || list[i + 1].Level <= list[i].Level))
                     problems.Add(
-                        $"empty section [{it.Id}]: {it.Repository}/{it.Document}");
+                        $"empty section [{list[i].Id}]: {list[i].Repository}/{list[i].Document}");
+        }
         var byDoc = new Dictionary<string, HashSet<string>>();
         foreach (var items in scan.Found.Values)
             foreach (var it in items)
@@ -386,7 +424,7 @@ public static partial class HashIdTool
             foreach (var path in IterMarkdown(repoRoot).Concat(IterHashJson(repoRoot)))
             {
                 var text = File.ReadAllText(path, Encoding.UTF8);
-                if (!path.EndsWith(".hash.json") && AudienceOf(text) != "agent") continue;
+                _ = AudienceOf(text);
                 var rel = Path.GetRelativePath(repoRoot, path).Replace('\\', '/');
                 foreach (Match m in RefRe().Matches(text))
                     if (!known.Contains(m.Groups[1].Value))
@@ -489,20 +527,24 @@ public static partial class HashIdTool
         string outText;
         if (expand)
         {
-            outText = ExpandRefs(text, defines);
+            outText = MapOutsideCode(text, t => ExpandRefs(t, defines));
         }
         else
         {
-            outText = text;
-            foreach (var (did, value) in defines.OrderByDescending(kv => kv.Value.Length))
-                if (value.Length > 0) outText = outText.Replace(value, $"[[h:{did}]]");
+            outText = MapOutsideCode(text, t =>
+            {
+                foreach (var (did, value) in defines.OrderByDescending(kv => kv.Value.Length))
+                    if (value.Length > 0)
+                        t = t.Replace(value, $"[[h:{did}]]");
+                return t;
+            });
         }
         if (a.Contains("--write")) File.WriteAllText(file, outText, new UTF8Encoding(false));
         else Console.Out.Write(outText);
         return 0;
     }
 
-    // ---- JSON document: order + sections, clean markdown rendered ----
+    // ---- JSON document: order + sections, markdown rendered ----
 
     private static string ExpandRefs(string text, Dictionary<string, string>? defines)
     {
@@ -515,14 +557,59 @@ public static partial class HashIdTool
         return RefRe().Replace(text, Replace);
     }
 
+    // Apply a transform only outside fenced code blocks and inline
+    // code spans, where hash notation is literal text, not notation.
+    private static string MapOutsideCode(string text, Func<string, string> map)
+    {
+        var lines = SplitLinesKeepEnds(text);
+        var outText = new StringBuilder();
+        var plain = new StringBuilder();
+        void Flush()
+        {
+            if (plain.Length == 0) return;
+            var chunk = plain.ToString();
+            plain.Clear();
+            var last = 0;
+            foreach (Match m in InlineCodeRe().Matches(chunk))
+            {
+                outText.Append(map(chunk[last..m.Index]));
+                outText.Append(m.Value);
+                last = m.Index + m.Length;
+            }
+            outText.Append(map(chunk[last..]));
+        }
+        var inFence = false;
+        foreach (var line in lines)
+        {
+            if (line.TrimStart().StartsWith("```"))
+            {
+                Flush();
+                outText.Append(line);
+                inFence = !inFence;
+            }
+            else if (inFence) outText.Append(line);
+            else plain.Append(line);
+        }
+        Flush();
+        return outText.ToString();
+    }
+
     private static string RenderSection(JsonSection sec,
         Dictionary<string, string>? defines)
     {
-        var title = defines == null ? sec.Title : ExpandRefs(sec.Title, defines);
-        var body = defines == null ? sec.Body : ExpandRefs(sec.Body, defines);
+        // Define references stay visible as [[h:id]]; only the
+        // explicit expand command resolves them to values.
+        if (defines != null)
+            foreach (Match m in RefRe().Matches(sec.Title + sec.Body))
+                if (!defines.ContainsKey(m.Groups[1].Value))
+                    throw new HashIdException(
+                        $"unknown reference [[h:{m.Groups[1].Value}]]");
+        var title = sec.Title;
+        var body = sec.Body;
         return sec.Level == 0
-            ? body
-            : new string('#', sec.Level) + " " + title + "\n" + body;
+            ? $"<!-- h:{sec.Id} -->\n" + body
+            : $"<!-- h:{sec.Id} -->\n" +
+              new string('#', sec.Level) + " " + title + "\n" + body;
     }
 
     private static string RenderDocument(JsonDocument doc,
@@ -591,7 +678,7 @@ public static partial class HashIdTool
         }) + "\n", new UTF8Encoding(false));
     }
 
-    private static List<(int Level, string Title, string Body)>
+    private static List<(int Level, string Title, string Body, string? Id)>
         SplitMarkdown(string text)
     {
         var lines = SplitLinesKeepEnds(text);
@@ -603,27 +690,54 @@ public static partial class HashIdTool
             if (inFence) continue;
             if (HeadingAnyRe().IsMatch(lines[i].TrimEnd('\n', '\r'))) heads.Add(i);
         }
-        var result = new List<(int, string, string)>();
-        var first = heads.Count > 0 ? heads[0] : lines.Count;
+        var result = new List<(int, string, string, string?)>();
+        // A standalone hash comment immediately before a heading is
+        // that section's notation and belongs to neither body.
+        string? MarkerBefore(int head) =>
+            head > 0 && StandaloneHashRe().IsMatch(
+                lines[head - 1].TrimEnd('\n', '\r'))
+                ? StandaloneHashRe().Match(
+                    lines[head - 1].TrimEnd('\n', '\r')).Groups[1].Value
+                : null;
+        int Boundary(int head) => MarkerBefore(head) != null ? head - 1 : head;
+        var first = heads.Count > 0 ? Boundary(heads[0]) : lines.Count;
         if (first > 0)
-            result.Add((0, "", string.Concat(lines.Take(first))));
+        {
+            var standalone = StandaloneHashRe().Match(
+                lines[0].TrimEnd('\n', '\r'));
+            result.Add(standalone.Success
+                ? (0, "", string.Concat(lines.Skip(1).Take(first - 1)),
+                    standalone.Groups[1].Value)
+                : (0, "", string.Concat(lines.Take(first)), null));
+        }
         for (var h = 0; h < heads.Count; h++)
         {
             var i = heads[h];
-            var end = h + 1 < heads.Count ? heads[h + 1] : lines.Count;
+            var end = h + 1 < heads.Count ? Boundary(heads[h + 1]) : lines.Count;
             var trimmed = lines[i].TrimEnd('\n', '\r');
             var any = HeadingAnyRe().Match(trimmed);
+            var title = any.Groups[2].Value;
+            var id = MarkerBefore(i);
+            var hashMatch = HeadingHashRe().Match(title);
+            if (hashMatch.Success)
+            {
+                title = hashMatch.Groups[1].Value;
+                id ??= hashMatch.Groups[2].Value;
+            }
             result.Add((any.Groups[1].Value.Length,
-                any.Groups[2].Value,
-                string.Concat(lines.Skip(i + 1).Take(end - i - 1))));
+                title,
+                string.Concat(lines.Skip(i + 1).Take(end - i - 1)),
+                id));
         }
-        if (result.Count == 0) result.Add((0, "", text));
+        if (result.Count == 0) result.Add((0, "", text, null));
         return result;
     }
 
-    // convert: markdown -> JSON original, reusing ids from
-    // --pair <json> by section position (ko/en same hash), or
-    // ids already in the output JSON by position. assign: same output
+    // convert: markdown -> JSON original. A heading-end hash
+    // comment in the markdown wins and is kept even when the title
+    // changed; otherwise ids are reused from --pair <json> by
+    // section position (ko/en same hash), or ids already in the
+    // output JSON by position. assign: same output
     // but every section gets a fresh id. --substitute also replaces
     // define strings in title/body with [[h:id]].
     private static int CmdConvert(string root, List<string> a, bool freshIds)
@@ -635,9 +749,6 @@ public static partial class HashIdTool
         var mdFile = Need(positional, 0, "markdown file");
         var jsonFile = Need(positional, 1, "json file");
         var text = File.ReadAllText(mdFile, Encoding.UTF8);
-        if (AudienceOf(text) == "user")
-            throw new HashIdException(
-                $"user document carries no hashes, not converting: {mdFile}");
         var reuse = new List<string?>();
         var pairFile = Opt(a, "--pair", "");
         if (!freshIds && pairFile.Length > 0)
@@ -646,38 +757,44 @@ public static partial class HashIdTool
         else if (!freshIds && File.Exists(jsonFile))
             reuse = LoadJsonDocument(jsonFile).Sections
                 .Select(s => (string?)s.Id).ToList();
-        var defines = a.Contains("--substitute")
-            ? DefineMap(root, repos) : null;
+        var defines = DefineMap(root, repos);
         string Prepare(string value)
         {
             var outValue = value;
-            if (defines != null)
-                foreach (var (did, defined) in
-                         defines.OrderByDescending(kv => kv.Value.Length))
-                    if (defined.Length > 0)
-                        outValue = outValue.Replace(defined, $"[[h:{did}]]");
+            if (a.Contains("--substitute"))
+                outValue = MapOutsideCode(outValue, chunk =>
+                {
+                    foreach (var (did, defined) in
+                             defines.OrderByDescending(kv => kv.Value.Length))
+                        if (defined.Length > 0)
+                            chunk = chunk.Replace(defined, $"[[h:{did}]]");
+                    return chunk;
+                });
             return outValue;
         }
         var parts = SplitMarkdown(text);
         var sections = new List<JsonSection>();
         for (var i = 0; i < parts.Count; i++)
         {
-            var (level, title, body) = parts[i];
+            var (level, title, body, markedId) = parts[i];
             string id;
-            if (!freshIds && i < reuse.Count && reuse[i] != null) id = reuse[i]!;
+            if (!freshIds && markedId != null) id = markedId;
+            else if (!freshIds && i < reuse.Count && reuse[i] != null) id = reuse[i]!;
             else { id = NewId(taken); }
             if (sections.Any(s => s.Id == id))
                 throw new HashIdException($"duplicate id [{id}] in {mdFile}");
             taken.Add(id);
             sections.Add(new JsonSection(id, level, Prepare(title), Prepare(body)));
         }
-        SaveJsonDocument(jsonFile, new JsonDocument("agent", sections));
+        SaveJsonDocument(jsonFile,
+            new JsonDocument(AudienceOf(text) ?? "agent", sections));
         Console.WriteLine(
             $"converted {mdFile} -> {jsonFile}: {sections.Count} sections");
         return 0;
     }
 
-    // render: JSON original -> clean markdown on stdout (no hashes).
+    // render: JSON original -> markdown on stdout, headings
+    // carrying their hash comments, define references as [[h:id]].
     private static int CmdRender(string root, List<string> a)
     {
         var file = Need(a.Where(x => !x.StartsWith("--")).ToList(), 0, "json file");

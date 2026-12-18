@@ -1,3 +1,4 @@
+<!-- h:a6aae7 -->
 # AGENTS.ko.md
 
 [English](AGENTS.md)
@@ -6,6 +7,7 @@
 
 > 대상: 에이전트용 문서입니다.
 
+<!-- h:bcccc6 -->
 ## 공통 규칙
 
 - 최상위 작업 규칙은 [작업 규칙](https://github.com/ChewyTofu/muse-local-setup-log/blob/main/GenDocs/work-rules.ko.md)입니다.
@@ -16,6 +18,7 @@
 - 공통 규칙을 이 문서에 복사하지 않습니다.
 - 작업 전에 muse-local-setup-log의 `AGENTS.ko.md`, `GenDocs/work-rules.ko.md`, 이 문서를 실제로 읽습니다.
 
+<!-- h:39f9db -->
 ## 이 프로젝트의 구조
 
 - 이 저장소는 PC 데스크톱 도구와 명령 실행을 제공하는 C# MCP 서버 저장소입니다.
@@ -80,6 +83,7 @@
 - 경로는 하드코딩하지 않습니다.
   config 경로, 포트, 해시 등록 위치는 인자나 config에서 가져옵니다.
 
+<!-- h:de0169 -->
 ## 작업 경계
 
 - 서버는 제한 Windows 계정 `muse`로 실행되는 것을 전제로 합니다.
@@ -97,6 +101,7 @@
 - 데스크톱 제어 해제는 바깥 호출 종료 즉시 자동 해제와 `Ctrl+Alt+Shift+Backspace`만입니다.
   마우스 이동·버튼·휠 입력과 일반 키보드 입력을 사용자 활동으로 기록해 제어권을 풀거나 다음 획득을 막는 경로를 만들지 않습니다.
 
+<!-- h:0eee40 -->
 ## upstream 커밋 반영 절차
 
 upstream 커밋은 시간순으로 하나씩, 아래 순서를 건너뛰지 않고 처리합니다.
@@ -113,11 +118,13 @@ upstream 커밋은 시간순으로 하나씩, 아래 순서를 건너뛰지 않�
    승인 후 적용이나 검증이 실패하면 그 지점에서 멈추고 보고합니다.
 5. **기록**: 적용·건너뜀 여부와 이유, 테스트 결과를 `GenDocs/Agent/upstream-log.ko.md`와 영어판 `upstream-log.md`에 기록합니다.
 
+<!-- h:75505e -->
 ## 포팅 검증
 
 upstream 반영, 도구·모드 추가, 권한·config 구조 변경 뒤에는 [포팅 검증](GenDocs/Agent/port-verification.ko.md) 절차를 전부 확인합니다.
 관련 테스트만 돌리고 통과로 판단하지 않습니다.
 
+<!-- h:dc4aa8 -->
 ## 검증 체크리스트
 
 커밋 전 확인 항목은 [검증 체크리스트](GenDocs/Agent/verification-checklist.ko.md)를 따릅니다.

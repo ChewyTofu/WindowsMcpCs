@@ -1,3 +1,4 @@
+<!-- h:05c29e -->
 # 검증 체크리스트
 
 [English](verification-checklist.md)

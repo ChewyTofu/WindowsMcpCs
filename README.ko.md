@@ -1,3 +1,4 @@
+<!-- h:c3a398 -->
 # WindowsMcpCs
 
 [English](README.md)
@@ -14,6 +15,7 @@
 도구별 인자와 호출 방법은 이 문서에 복사하지 않습니다.
 그 원본은 서버가 `tools/list`로 주는 도구 설명과 `inputSchema`입니다.
 
+<!-- h:757e67 -->
 ## 전체 그림
 
 Muse는 자체 VM에서 실행되며, Tailscale을 거쳐 이 PC의 WindowsMcpCs 서버에 도구 호출을 보냅니다.
@@ -45,6 +47,7 @@ flowchart LR
 | 묶음 실행 | `Batch`와 `Terminal`이 여러 호출과 세션을 묶습니다.       |
 | 설정      | config GUI에서 모드와 권한을 정해 저장합니다.             |
 
+<!-- h:10b31e -->
 ## 실행
 
 서버와 config GUI, 테스트는 `net10.0-windows`를, 클라이언트와 HashId 모듈은 `net10.0`을 대상으로 합니다.
@@ -79,6 +82,7 @@ HTTP 엔드포인트는 `/mcp`(Streamable HTTP/SSE JSON-RPC)와
 기존 VM 클라이언트와 와이어 호환입니다. `/files`도 파일마다
 `FileSystem.read`/`FileSystem.write` 인가를 거칩니다.
 
+<!-- h:38a8e1 -->
 ## 설정 키, CLI 옵션, 환경 변수
 
 서버 설정 파일은 기본적으로 `~/.windows-mcp/config.toml`이며, `serve --config <경로>`로 다른 파일을 지정합니다.
@@ -120,6 +124,7 @@ config GUI의 New 기본값(`streamable-http`, `0.0.0.0`, `8000`)은 위 코드 
 
 해시 도구 CLI 옵션은 `--registry-root <폴더>`(명령 앞), `define`의 `--repo <저장소>`, `--audience <agent|user>`(기본 `agent`), `--id <해시>`, `expand`/`substitute`의 `--write`, `convert`/`assign`의 `--pair <파일>`과 `--substitute`입니다.
 
+<!-- h:306ca0 -->
 ## 클라이언트
 
 `client/`에는 이 서버를 호출하는 에이전트 클라이언트 `WindowsMcpClient`가 있습니다.
@@ -229,6 +234,7 @@ sha256 일치가 성공했습니다. 설정 파일 토큰과 환경 변수 토�
 빌드 뒤 클론의 git 작업 트리는 깨끗했습니다.
 토큰 없는 클라이언트 `list-tools`는 실행 중인 로컬 서버에서 HTTP 401로 거부됐습니다.
 
+<!-- h:a21647 -->
 ## 왜 바꿨는지
 
 기존 구조는 도구를 켜고 끄는 수준이었습니다.
@@ -321,6 +327,7 @@ sha256 일치가 성공했습니다. 설정 파일 토큰과 환경 변수 토�
 - **콘솔 로그**: 도구 호출, Batch 단계, Terminal 세션, 파일 전송을 서버 콘솔에 남깁니다.
   비밀값은 가려집니다.
 
+<!-- h:08b257 -->
 ## 도구
 
 데스크톱 확인·조작, 명령 실행, 파일, 클립보드 등 기존 도구 전부에 해시 도구 `HashId`가 모듈(`src/HashId`)로 추가됐습니다.
@@ -336,6 +343,7 @@ GUI에는 해시 도구를 넣지 않았습니다.
 `FileSystem.write` 인가 규칙을 따릅니다.
 별도 `HashId.*` 규칙은 없습니다.
 
+<!-- h:288099 -->
 ## 인가
 
 도구와 도구 모드마다 `allow`/`allow+control`/`ask`/`ask+control`/`deny` 중 하나를 정하고, 규칙이 없으면 거부됩니다.
@@ -348,6 +356,7 @@ leaf 규칙, 상속, 프리셋, 최종값 해석을 포함한 config 모델의 �
 오버레이는 화면 가장자리에서 안쪽으로 옅어지는 글로우이며 밝기가 호흡하듯 변하고, 상태는 색으로 구분합니다.
 파란색은 AI가 제어 중, 호박색은 동의나 사용자 되찾기 대기 중이며, 캡처 플래시는 별도의 주황빨강 글로우입니다.
 
+<!-- h:e5b7c4 -->
 ## GUI로 설정 파일을 생성합니다
 
 설정의 기준은 이 저장소 `tools/WindowsMcpConfigGui`의 C# GUI입니다.
@@ -362,12 +371,14 @@ Server 탭 변경은 서버 시작 때 읽으므로 재시작이 필요합니다
 
 ![config GUI Authorization 탭](GenDocs/images/config-gui-authorization.png)
 
+<!-- h:f8881a -->
 ## 알려진 제한
 
 - Firefox IA2 DOM 폴백은 재현하지 않았습니다. Chromium 계열 DOM과
   UIA 트리는 제공합니다.
 - 퍼지 매칭(App 실행/전환, Process 목록)은 근사 구현이라 경계에서 다를 수 있습니다.
 
+<!-- h:6a3365 -->
 ## 문서 목록
 
 - 사용자용: [Windows-MCP Authorization Config GUI](GenDocs/User/windows-mcp-config-gui.ko.md): config GUI 사용법입니다.
@@ -377,6 +388,7 @@ Server 탭 변경은 서버 시작 때 읽으므로 재시작이 필요합니다
 - 에이전트용: [문제 해결](GenDocs/Agent/troubleshooting/windows-mcp.ko.md): 확인된 문제의 원인과 우회 방법입니다.
 - 에이전트용: [AGENTS.ko.md](AGENTS.ko.md): 에이전트용 규칙과 이 저장소의 구조·경계입니다.
 
+<!-- h:9969ad -->
 ## 테스트
 
 ```cmd

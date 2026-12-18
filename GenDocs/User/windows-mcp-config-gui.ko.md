@@ -1,3 +1,4 @@
+<!-- h:080c2c -->
 # Windows-MCP Authorization Config GUI
 
 [English](windows-mcp-config-gui.md)
@@ -56,6 +57,7 @@ auth key는 기본으로 가려져 표시됩니다.
   이미 있는 `Development`와 사용자가 만든 모드, 기존 config에 있던 다른 모드는 보존됩니다.
   보존된 모드는 보통처럼 이름 변경과 삭제가 됩니다.
 
+<!-- h:5453b3 -->
 ## 권한 모델
 
 모드는 `extends`와 도구별 규칙만 가집니다.
@@ -134,12 +136,14 @@ Development 모드는 `Terminal.open`, `Terminal.run`, `PowerShell`을 명시적
 
 이 편집기는 ACL을 바꾸지 않습니다.
 
+<!-- h:8f03ae -->
 ## 빌드
 
 ```cmd
 dotnet build -c Release
 ```
 
+<!-- h:9c9f2f -->
 ## 셀프테스트
 
 샘플 config를 생성해 검사합니다.
@@ -152,6 +156,7 @@ Default 프리셋, 명령 실행 명시 leaf 행과 구형 Terminal 규칙 마�
 dotnet run -c Release -- --self-test
 ```
 
+<!-- h:1aa10b -->
 ## 서버 설정
 
 **Server** 탭에서 `[server]` transport(`stdio` / `sse` / `streamable-http`), host, port, auth key를 편집합니다.
