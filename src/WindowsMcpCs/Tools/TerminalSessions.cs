@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Text.Json.Nodes;
 using WindowsMcpCs.Mcp;
 
@@ -16,7 +17,6 @@ internal sealed class TerminalSessions
 {
     internal const int MaxBufferChars = 1_000_000;
     internal const int MaxReturnChars = 50_000;
-    private const double QuietSeconds = 0.3;
     private static readonly UTF8Encoding Utf8NoBom = new(false, false);
 
     internal sealed class Session
@@ -30,6 +30,7 @@ internal sealed class TerminalSessions
         public WinProcess? Viewer;
         public WinProcess? Helper;
         public string? MirrorPath;
+        public string? EventPath;
         public double CreatedAt =
             (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalSeconds;
         public StringBuilder Buffer = new();
@@ -193,8 +194,7 @@ internal sealed class TerminalSessions
         var readerStream = session.Helper?.Stdout ?? session.Proc.Stdout;
         if (readerStream != null)
             _ = Task.Run(() => Reader(session, readerStream));
-        if (shellKey == "powershell")
-            Write(session, "[Console]::OutputEncoding=[Text.Encoding]::UTF8");
+        InstallShellIntegration(session);
         return session;
     }
 
@@ -372,6 +372,15 @@ internal sealed class TerminalSessions
                 }
                 return lines;
             }
+            static bool IsPromptLine(string line)
+            {
+                if (!line.EndsWith(">")) return false;
+                if (line == "PS>") return true;
+                var body = line.StartsWith("PS ")
+                    ? line.Substring(3) : line;
+                return body.Length > 3 && char.IsLetter(body[0]) &&
+                    body[1] == ':' && body[2] == '\\';
+            }
             public static int Run(int shellPid)
             {
                 FreeConsole();
@@ -399,11 +408,42 @@ internal sealed class TerminalSessions
                 pump.Start();
                 var stdout = Console.OpenStandardOutput();
                 var prev = new string[0];
+                var lastPromptY = -1;
                 while (true)
                 {
                     Thread.Sleep(200);
                     var cur = CompletedLines();
                     if (cur == null) break;
+                    // Shell-integration completion for a real console:
+                    // OSC sequences are stripped by the console host,
+                    // so watch for the shell drawing a new prompt line
+                    // and emit OSC 133;D into the session stream.
+                    ScreenInfo promptInfo;
+                    if (GetConsoleScreenBufferInfo(hout, out promptInfo) &&
+                        promptInfo.Cursor.Y != lastPromptY &&
+                        promptInfo.Cursor.Y > 0)
+                    {
+                        var width = promptInfo.Size.X;
+                        var buf = new char[width];
+                        var coord = new Coord
+                            { X = 0, Y = promptInfo.Cursor.Y };
+                        uint read;
+                        if (width > 0 &&
+                            ReadConsoleOutputCharacterW(hout, buf,
+                                (uint)width, coord, out read))
+                        {
+                            var line = new string(buf, 0,
+                                (int)Math.Min(read, (uint)width)).TrimEnd();
+                            if (IsPromptLine(line))
+                            {
+                                lastPromptY = promptInfo.Cursor.Y;
+                                var osc = Encoding.UTF8.GetBytes(
+                                    "\u001b]133;D\u001b\\\n");
+                                stdout.Write(osc, 0, osc.Length);
+                                stdout.Flush();
+                            }
+                        }
+                    }
                     var overlap = 0;
                     for (var k = Math.Min(prev.Length, cur.Length); k > 0; k--)
                     {
@@ -524,11 +564,147 @@ internal sealed class TerminalSessions
         };
     }
 
+    /// <summary>Default completion timeout for send when neither
+    /// timeout_seconds nor wait_seconds is given. Changeable per call;
+    /// an explicit 0 means input-only (return immediately).</summary>
+    internal const double DefaultSendTimeoutSeconds = 300;
+
+    // Shell integration (OSC 133): the shell itself signals command
+    // completion through its prompt, the same mechanism terminal shell
+    // integration uses. PowerShell gets a prompt function that emits
+    // OSC 133;D;<exit code> and appends the code to a per-session
+    // event file (the event file is what interactive sessions use,
+    // because a real console strips OSC sequences from its screen
+    // buffer). cmd gets a PROMPT string emitting OSC 133;D and
+    // OSC 133;A; cmd prompt strings have no exit-code code, so cmd
+    // completion carries no exit code. In an interactive cmd console
+    // the helper watches for the new prompt line and emits the same
+    // OSC 133;D sequence into the session stream.
+    internal static string PowerShellPromptFunction(string eventPath) =>
+        "function prompt { $__wmcp_ok = $?; " +
+        "$__wmcp_code = if ($__wmcp_ok) { 0 } " +
+        "elseif ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 }; " +
+        "try { [IO.File]::AppendAllText(" +
+        PowerShellRunner.PsQuote(eventPath) +
+        ", \"D $__wmcp_code`n\") } catch { }; " +
+        "$__wmcp_e = [char]27; " +
+        "\"$__wmcp_e]133;D;$__wmcp_code$__wmcp_e\\$__wmcp_e]133;A" +
+        "$__wmcp_e\\PS $($executionContext.SessionState.Path." +
+        "CurrentLocation)> \" }";
+
+    internal const string CmdPromptCommand =
+        "prompt $E]133;D$E\\$E]133;A$E\\$P$G";
+
+    private static readonly Regex Osc133 =
+        new("\u001b\\]133;[^\u0007\u001b]*(?:\u0007|\u001b\\\\)",
+            RegexOptions.Compiled);
+    private static readonly Regex Osc133Done =
+        new("\u001b\\]133;D(?:;(-?\\d+))?(?:\u0007|\u001b\\\\)",
+            RegexOptions.Compiled);
+
+    /// <summary>Completion signal in session output since a send:
+    /// an OSC 133;D sequence, with exit code when the shell provides
+    /// one (PowerShell yes, cmd no).</summary>
+    internal static bool TryParseOscCompletion(
+        string output, out int? exitCode)
+    {
+        exitCode = null;
+        var match = Osc133Done.Match(output);
+        if (!match.Success) return false;
+        if (match.Groups[1].Success)
+            exitCode = int.Parse(match.Groups[1].Value);
+        return true;
+    }
+
+    /// <summary>Remove OSC 133 shell-integration sequences from text
+    /// returned to the caller.</summary>
+    internal static string StripOsc(string output) =>
+        Osc133.Replace(output, "");
+
+    private void InstallShellIntegration(Session session)
+    {
+        if (session.Shell == "powershell")
+        {
+            session.EventPath = Path.Combine(Path.GetTempPath(),
+                $"windows-mcp-terminal-{session.Id}-" +
+                $"{Guid.NewGuid():N}.events");
+            File.WriteAllText(session.EventPath, "", Utf8NoBom);
+            Write(session,
+                "[Console]::OutputEncoding=[Text.Encoding]::UTF8");
+            Write(session, PowerShellPromptFunction(session.EventPath));
+        }
+        else
+        {
+            Write(session, CmdPromptCommand);
+        }
+        // Wait for the first prompt signal so it cannot be mistaken
+        // for the first command's completion. Best effort: a shell
+        // that never signals still starts, sends then time out with
+        // running=true instead of completing.
+        var deadline = DateTimeOffset.Now.AddSeconds(5);
+        while (DateTimeOffset.Now < deadline)
+        {
+            if (session.Proc.HasExited) break;
+            if (CompletionSignalSeen(session, 0, 0, out _)) break;
+            Thread.Sleep(50);
+        }
+    }
+
+    private static long EventLength(Session session)
+    {
+        if (session.EventPath == null) return 0;
+        try { return new FileInfo(session.EventPath).Length; }
+        catch { return 0; }
+    }
+
+    private static bool CompletionSignalSeen(Session session,
+        int startOffset, long eventOffset, out int? exitCode)
+    {
+        exitCode = null;
+        if (session.EventPath != null &&
+            EventLength(session) > eventOffset)
+        {
+            try
+            {
+                using var fs = new FileStream(session.EventPath,
+                    FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                fs.Position = eventOffset;
+                using var reader = new StreamReader(fs, Utf8NoBom);
+                var text = reader.ReadToEnd();
+                var lines = text.Split('\n')
+                    .Where(line => line.StartsWith("D "));
+                var last = lines.LastOrDefault();
+                if (last != null &&
+                    int.TryParse(last[2..].Trim(), out var code))
+                {
+                    exitCode = code;
+                    return true;
+                }
+            }
+            catch { /* event file momentarily unavailable */ }
+        }
+        var (output, _, _) = session.SliceFrom(startOffset);
+        return TryParseOscCompletion(output, out exitCode);
+    }
+
+    /// <summary>Send one command and return when the shell signals
+    /// completion through its prompt (OSC 133 shell integration
+    /// installed at session start), with the new output and, for
+    /// PowerShell, the command exit code. timeoutSeconds bounds the
+    /// wait (default <see cref="DefaultSendTimeoutSeconds"/>); on
+    /// timeout the output so far returns with completed=false,
+    /// timed_out=true and the command still running. An explicit
+    /// timeout of 0 is input-only and returns at once.</summary>
     public async Task<JsonObject> Send(string? sessionId, string? command,
-        double waitSeconds)
+        double timeoutSeconds = DefaultSendTimeoutSeconds)
     {
         if (command == null)
             throw new ArgumentException("command is required for mode 'send'");
+        if (timeoutSeconds < 0 || double.IsNaN(timeoutSeconds) ||
+            double.IsInfinity(timeoutSeconds))
+            throw new ArgumentException(
+                "timeout_seconds must be a finite number >= 0 " +
+                "(0 means input-only, return immediately)");
         var session = Get(sessionId);
         using var killable = Killable.Register(
             $"terminal_session: terminal session {session.Id} " +
@@ -540,30 +716,57 @@ internal sealed class TerminalSessions
                 return Task.FromResult(session.Proc.HasExited);
             });
         var startOffset = session.TotalOffset;
+        var eventOffset = EventLength(session);
         session.MirrorWrite($"> {command}\n");
         Write(session, command);
-        if (waitSeconds > 0)
+        var completed = false;
+        var timedOut = false;
+        int? commandExitCode = null;
+        if (timeoutSeconds > 0)
         {
             var deadline = DateTimeOffset.Now +
-                           TimeSpan.FromSeconds(waitSeconds);
-            while (DateTimeOffset.Now < deadline)
+                           TimeSpan.FromSeconds(timeoutSeconds);
+            while (true)
             {
-                if (session.Proc.HasExited) break;
-                if (session.Helper is { HasExited: true }) break;
-                if (session.TotalOffset > startOffset &&
-                    DateTimeOffset.Now - session.LastOutputAt >=
-                        TimeSpan.FromSeconds(QuietSeconds))
+                if (CompletionSignalSeen(session, startOffset,
+                        eventOffset, out var code))
+                {
+                    completed = true;
+                    commandExitCode = code;
                     break;
+                }
+                if (session.Proc.HasExited)
+                {
+                    await Task.Delay(50);
+                    if (CompletionSignalSeen(session, startOffset,
+                            eventOffset, out code))
+                        commandExitCode = code;
+                    else
+                        commandExitCode = (int?)session.Proc.ExitCode;
+                    completed = true;
+                    break;
+                }
+                if (session.Helper is { HasExited: true })
+                    break;
+                if (DateTimeOffset.Now >= deadline)
+                {
+                    timedOut = true;
+                    break;
+                }
                 await Task.Delay(50);
             }
-            await Task.Delay(50);
         }
         var (text, start, truncated) = session.SliceFrom(startOffset);
         var result = Status(session);
-        result["output"] = text;
+        result["output"] = StripOsc(text);
         result["offset"] = start;
         result["next_offset"] = session.TotalOffset;
         result["truncated"] = truncated;
+        result["completed"] = completed;
+        result["timed_out"] = timedOut;
+        result["command_exit_code"] = commandExitCode == null
+            ? null : JsonValue.Create(commandExitCode.Value);
+        result["running"] = !completed && !session.Proc.HasExited;
         return result;
     }
 
@@ -630,6 +833,11 @@ internal sealed class TerminalSessions
                 try { File.Delete(file); } catch { }
             }
             session.MirrorPath = null;
+        }
+        if (session.EventPath != null)
+        {
+            try { File.Delete(session.EventPath); } catch { }
+            session.EventPath = null;
         }
         lock (_gate) _sessions.Remove(session.Id);
         var result = Status(session);

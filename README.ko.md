@@ -236,6 +236,13 @@ sha256 일치가 성공했습니다. 설정 파일 토큰과 환경 변수 토�
   각 하위 호출은 따로 보낸 것과 똑같이 권한, 지연, 화면 조작권 검사를 거칩니다.
 - **지속 터미널 세션 `Terminal`**: cmd/PowerShell 프로세스를 서버 안에 계속 살려 두어 `cd`와 환경변수, 오래 실행되는 프로그램이 다음 호출까지 유지됩니다.
   `visible=true` 창은 한 방향 표시인 `mirror`(기본값)와 사람이 같은 셸에 직접 칠 수 있는 실제 콘솔 창 `interactive` 중 고릅니다.
+  `send`는 세션 시작 때 설치되는 셸 통합(OSC 133 프롬프트 신호: PowerShell 프롬프트 함수, cmd `PROMPT` 문자열)이 완료를 알릴 때 출력과 `completed`를 돌려줍니다.
+  종료 코드 `command_exit_code`는 PowerShell에서만 오며, cmd 프롬프트 문자열에는 종료 코드가 없어 `null`입니다.
+  세션 안에서 프롬프트를 바꾸면 완료 신호가 깨집니다.
+  완료 대기는 `timeout_seconds`로 제한하며 기본값은 300초입니다.
+  `wait_seconds`는 같은 제한의 옛 이름이며, 더 이상 출력이 조용해질 때까지 기다린다는 뜻이 아닙니다.
+  제한을 넘으면 그때까지 출력과 `completed=false`, `timed_out=true`, `running=true`를 돌려주고 명령은 세션에서 계속 실행되며, 이후 출력은 `read`로 가져옵니다.
+  `timeout_seconds=0`을 명시하면 입력만 하고 즉시 돌아옵니다.
   명령 실행은 하나의 권한이라 `Terminal.start`와 `Terminal.send`는 별도 규칙 없이 `PowerShell` 규칙을 따릅니다.
 - **가려진 창 캡처 `Screenshot`**: 지정한 창만 다른 창에 가려져 있어도 캡처합니다.
   최소화된 창은 명시 없이는 조용히 복원하지 않으며, 권한은 기존 `Screenshot` 규칙을 따릅니다.

@@ -161,9 +161,21 @@ internal sealed class SystemTools(ServerConfig config, ControlState control)
                     TerminalSessions.Status(session));
             }
             case "send":
+            {
+                // timeout_seconds bounds the completion wait;
+                // wait_seconds is the legacy name for the same bound
+                // (it no longer means "wait for output to go quiet").
+                // Neither given: default completion timeout. An
+                // explicit 0 is input-only.
+                var timeout = Args.Has(a, "timeout_seconds")
+                    ? Args.DoubleOr(a, "timeout_seconds", 0)
+                    : Args.Has(a, "wait_seconds")
+                        ? Args.DoubleOr(a, "wait_seconds", 0)
+                        : TerminalSessions.DefaultSendTimeoutSeconds;
                 return ToolResult.StructuredResult(await _terminals.Send(
                     Args.Str(a, "session_id"), Args.Str(a, "command"),
-                    Args.DoubleOr(a, "wait_seconds", 0)));
+                    timeout));
+            }
             case "read":
                 return ToolResult.StructuredResult(_terminals.Read(
                     Args.Str(a, "session_id"),

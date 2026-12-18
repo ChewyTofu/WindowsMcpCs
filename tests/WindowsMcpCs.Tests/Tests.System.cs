@@ -246,6 +246,31 @@ public static class SystemTests
             bigText.Length == TerminalSessions.MaxReturnChars &&
             bigStart == 5 && bigTrunc);
 
+        // Terminal send completion: OSC 133 shell integration (pure)
+        Check("terminal osc parse with code",
+            TerminalSessions.TryParseOscCompletion(
+                "out\u001b]133;D;5\u001b\\PS> ", out var oscCode) &&
+            oscCode == 5);
+        Check("terminal osc parse cmd no code",
+            TerminalSessions.TryParseOscCompletion(
+                "out\u001b]133;D\u001b\\C:\\>", out var cmdCode) &&
+            cmdCode == null);
+        Check("terminal osc prompt start is not completion",
+            !TerminalSessions.TryParseOscCompletion(
+                "\u001b]133;A\u001b\\PS> ", out _));
+        Eq("terminal strip osc",
+            TerminalSessions.StripOsc(
+                "a\u001b]133;D;0\u001b\\b"), "ab");
+        Check("terminal powershell prompt function",
+            TerminalSessions.PowerShellPromptFunction("C:\\tmp\\e.txt")
+                .Contains("133;D;"));
+        Eq("terminal cmd prompt command",
+            TerminalSessions.CmdPromptCommand,
+            "prompt $E]133;D$E\\$E]133;A$E\\$P$G");
+
+        // Terminal send completion: live hidden sessions
+        TerminalSendTests(Check, Eq).GetAwaiter().GetResult();
+
         // FileSystem round trips in a temp directory
         var tmp = Directory.CreateDirectory(Path.Combine(
             Path.GetTempPath(),
@@ -334,5 +359,130 @@ public static class SystemTests
         }
 
         return failures;
+    }
+
+    private static async Task TerminalSendTests(
+        Action<string, bool, string> check,
+        Action<string, object?, object?> eq)
+    {
+        var terminals = new TerminalSessions();
+        var cmd = terminals.Start("cmd", null, "test-send-cmd");
+        try
+        {
+            var fast = await terminals.Send(cmd.Id, "echo hello-send");
+            check("terminal send fast completes",
+                (bool)fast["completed"]! &&
+                fast["command_exit_code"] == null &&
+                fast["output"]!.GetValue<string>().Contains("hello-send") &&
+                !fast["output"]!.GetValue<string>().Contains("133;D"),
+                fast.ToJsonString());
+            var fail = await terminals.Send(cmd.Id, "cmd /c exit 7");
+            // cmd prompt strings carry no exit code: completion is
+            // signalled, command_exit_code stays null.
+            check("terminal send cmd failure completes no code",
+                (bool)fail["completed"]! &&
+                fail["command_exit_code"] == null,
+                fail.ToJsonString());
+            await terminals.Send(cmd.Id, "set WMCP_SEND_TEST=kept");
+            var kept = await terminals.Send(cmd.Id, "echo %WMCP_SEND_TEST%");
+            check("terminal send state persists",
+                kept["output"]!.GetValue<string>().Contains("kept"),
+                kept.ToJsonString());
+            // Slow command with a silent middle: completion, not
+            // quietness, decides the return.
+            var slow = await terminals.Send(cmd.Id,
+                "ping -n 3 127.0.0.1 >nul & echo slow-done", 30);
+            check("terminal send slow completes",
+                (bool)slow["completed"]! &&
+                slow["output"]!.GetValue<string>().Contains("slow-done"),
+                slow.ToJsonString());
+            // Timeout: returns output so far, command keeps running,
+            // later read sees the rest.
+            var timed = await terminals.Send(cmd.Id,
+                "ping -n 4 127.0.0.1 >nul & echo late-done", 1);
+            check("terminal send timeout reports running",
+                !(bool)timed["completed"]! && (bool)timed["timed_out"]! &&
+                (bool)timed["running"]!,
+                timed.ToJsonString());
+            var deadline = DateTimeOffset.Now.AddSeconds(15);
+            var seenLate = false;
+            while (DateTimeOffset.Now < deadline && !seenLate)
+            {
+                await Task.Delay(500);
+                seenLate = terminals.Read(cmd.Id, 0)["output"]!
+                    .GetValue<string>().Contains("late-done");
+            }
+            check("terminal send timeout output arrives later", seenLate, "");
+            // Input-only explicit 0 returns at once.
+            var inputOnly = await terminals.Send(cmd.Id,
+                "echo input-only-line", 0);
+            check("terminal send input-only",
+                !(bool)inputOnly["completed"]! &&
+                !(bool)inputOnly["timed_out"]!,
+                inputOnly.ToJsonString());
+            var negError = "";
+            try { await terminals.Send(cmd.Id, "echo x", -1); }
+            catch (ArgumentException e) { negError = e.Message; }
+            check("terminal send negative timeout rejected",
+                negError.Contains("timeout_seconds"), negError);
+        }
+        finally { terminals.Close(cmd.Id); }
+
+        var ps = terminals.Start("powershell", null, "test-send-ps");
+        try
+        {
+            var ok = await terminals.Send(ps.Id,
+                "Write-Output ps-hello", 30);
+            check("terminal send powershell completes",
+                (bool)ok["completed"]! &&
+                (int)ok["command_exit_code"]! == 0 &&
+                ok["output"]!.GetValue<string>().Contains("ps-hello"),
+                ok.ToJsonString());
+            var bad = await terminals.Send(ps.Id,
+                "cmd /c exit 5", 30);
+            check("terminal send powershell failure exit code",
+                (bool)bad["completed"]! &&
+                (int)bad["command_exit_code"]! == 5,
+                bad.ToJsonString());
+        }
+        finally { terminals.Close(ps.Id); }
+
+        // Interactive console and mirror sessions complete the same way.
+        var interactive = terminals.Start("cmd", null,
+            "test-send-interactive", null, "interactive");
+        try
+        {
+            var done = await terminals.Send(interactive.Id,
+                "echo interactive-done", 30);
+            check("terminal send interactive completes",
+                (bool)done["completed"]! &&
+                done["output"]!.GetValue<string>()
+                    .Contains("interactive-done") &&
+                !done["output"]!.GetValue<string>()
+                    .Contains("133;D"),
+                done.ToJsonString());
+        }
+        finally { terminals.Close(interactive.Id); }
+        var mirror = terminals.Start("cmd", null,
+            "test-send-mirror", true, "mirror");
+        try
+        {
+            var done = await terminals.Send(mirror.Id,
+                "echo mirror-done", 30);
+            check("terminal send mirror completes",
+                (bool)done["completed"]! &&
+                done["output"]!.GetValue<string>().Contains("mirror-done"),
+                done.ToJsonString());
+        }
+        finally { terminals.Close(mirror.Id); }
+
+        // Command ending the shell completes with the shell exit code.
+        var dying = terminals.Start("cmd", null, "test-send-exit");
+        var exited = await terminals.Send(dying.Id, "exit 3", 30);
+        check("terminal send shell exit completes",
+            (bool)exited["completed"]! &&
+            (int)exited["command_exit_code"]! == 3,
+            exited.ToJsonString());
+        terminals.Close(dying.Id);
     }
 }

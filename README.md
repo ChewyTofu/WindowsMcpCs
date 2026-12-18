@@ -248,6 +248,13 @@ So the following was changed:
   Every sub-call goes through the same authorization, delay, and desktop-control checks as a separate call.
 - **Persistent terminal sessions `Terminal`**: a cmd/PowerShell process stays alive inside the server, so `cd`, environment variables, and long-running programs survive into later calls.
   The `visible=true` window is either `mirror` (default), a one-way display, or `interactive`, the shell's real console window that the person can type into directly.
+  `send` returns the output and `completed` when shell integration installed at session start (OSC 133 prompt signalling: a PowerShell prompt function, a cmd `PROMPT` string) reports completion.
+  The exit code `command_exit_code` comes only from PowerShell; cmd prompt strings carry no exit code, so it stays `null` there.
+  Changing the prompt inside the session breaks completion signalling.
+  `timeout_seconds` bounds that completion wait and defaults to 300 seconds.
+  `wait_seconds` is the legacy name for the same bound; it no longer means waiting for output to go quiet.
+  If the bound passes first, `send` returns the output so far with `completed=false`, `timed_out=true`, and `running=true`, the command keeps running in the session, and later output comes from `read`.
+  An explicit `timeout_seconds=0` is input-only and returns immediately.
   Command execution is one permission, so `Terminal.start` and `Terminal.send` have no rule of their own and follow the `PowerShell` rule.
 - **Occluded-window capture `Screenshot`**: a named window is captured even while other windows cover it.
   A minimized window is never silently restored without an explicit request, and authorization follows the existing `Screenshot` rule.
