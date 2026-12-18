@@ -113,10 +113,37 @@ public static class HashIdTests
                 checkCode == 0 && checkOut.Contains("0 problems"),
                 checkOut.Trim());
             var (getCode, getOut) = RunHash(Reg("get", order[2]));
-            Check("get section from json",
+            Check("get section title and body",
                 getCode == 0 && getOut.Contains("## Second") &&
                 getOut.Contains("body two"),
                 getOut.Trim());
+
+            // registry caches plain location + index per hash
+            var regPath = Path.Combine(registry, "repo", "agent", "registry.json");
+            var reg = JsonNode.Parse(File.ReadAllText(regPath))!.AsObject();
+            var entry = reg["section"]!.AsObject()[order[2]]!.AsObject();
+            Check("registry caches file location and index",
+                entry["repository"]!.GetValue<string>() == "repo" &&
+                entry["document"]!.GetValue<string>() == "doc.ko.hash.json" &&
+                entry["index"]!.GetValue<int>() == 2 &&
+                entry["title"]!.GetValue<string>() == "Second",
+                entry.ToJsonString());
+            Check("registry define holds no location strings",
+                reg["define"]!.AsObject().All(kv =>
+                    kv.Value!.GetValue<string>() is not ("repo" or "doc.ko.hash.json" or "Second")));
+
+            // unknown hash is an explicit error
+            var (unknownCode, _) = RunHash(Reg("get", "ffffff"));
+            Check("get unknown hash errors", unknownCode != 0);
+
+            // registry regeneration from scratch rebuilds the cache
+            File.Delete(regPath);
+            var (regenCode, _) = RunHash(Reg("update"));
+            var (getAgainCode, getAgainOut) = RunHash(Reg("get", order[2]));
+            Check("registry regeneration restores get body",
+                regenCode == 0 && File.Exists(regPath) &&
+                getAgainCode == 0 && getAgainOut.Contains("body two"),
+                getAgainOut.Trim());
 
             // user documents carry no hashes: convert refuses
             var userMd = Path.Combine(repo, "user.ko.md");

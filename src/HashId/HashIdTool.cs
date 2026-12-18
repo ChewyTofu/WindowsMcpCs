@@ -14,10 +14,13 @@
 //   hash-registry/config.json                 repository name -> root path
 //   hash-registry/<repository>/agent/registry.json
 //   hash-registry/<repository>/user/registry.json
-// Each registry.json holds define (id -> string), section
-// (id -> repository/document/title define IDs, line, lines, characters)
-// and order (section IDs in document order). User documents carry no
-// hashes; check enforces that.
+// Each registry.json is a cache of where every existing hash lives:
+// define (id -> substitution string), section (id -> repository name,
+// document file path relative to that repository root, section index
+// in the document order, title, lines, characters) and order (section
+// IDs in document order). Location and index are plain values, never
+// define IDs, so get can open the document and return the section body
+// directly. User documents carry no hashes; check enforces that.
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -29,7 +32,7 @@ namespace HashId;
 public sealed class HashIdException(string message) : Exception(message);
 
 internal sealed record SectionItem(string Id, string Repository, string Document,
-    string Title, int Line, int Lines, int Characters, string Body,
+    string Title, int Index, int Lines, int Characters, string Body,
     string Format = "json");
 
 internal sealed record JsonSection(string Id, int Level, string Title, string Body);
@@ -215,20 +218,9 @@ public static partial class HashIdTool
         return lines;
     }
 
-    private static string EnsureDefine(JsonObject reg, HashSet<string> taken, string text)
-    {
-        var define = reg["define"]!.AsObject();
-        foreach (var kv in define)
-            if (kv.Value!.GetValue<string>() == text) return kv.Key;
-        var did = NewId(taken);
-        taken.Add(did);
-        define[did] = text;
-        return did;
-    }
-
     private sealed record ScanResult(
         Dictionary<(string, string), List<SectionItem>> Found,
-        List<string> Problems, int Skipped);
+        List<string> Problems, int Skipped, HashSet<string> ReferencedIds);
 
     private static ScanResult Scan(Dictionary<string, string> repos)
     {
@@ -237,6 +229,7 @@ public static partial class HashIdTool
         var problems = new List<string>();
         var skipped = 0;
         var seen = new Dictionary<string, string>();
+        var referenced = new HashSet<string>();
         foreach (var (repo, repoRoot) in repos)
         {
             if (!Directory.Exists(repoRoot))
@@ -281,22 +274,24 @@ public static partial class HashIdTool
                     if (seen.TryGetValue(sec.Id, out var prev) && prev != key)
                         problems.Add($"duplicate id [{sec.Id}]: {prev} and {repo}/{rel}");
                     seen.TryAdd(sec.Id, key);
+                    foreach (Match m in RefRe().Matches(sec.Title + sec.Body))
+                        referenced.Add(m.Groups[1].Value);
                     found[(repo, "agent")].Add(new SectionItem(sec.Id, repo, rel,
-                        sec.Title, i + 1,
+                        sec.Title, i,
                         rendered.Count(c => c == '\n') + (rendered.EndsWith('\n') ? 0 : 1),
                         rendered.Length, rendered, "json"));
                 }
             }
         }
-        return new ScanResult(found, problems, skipped);
+        return new ScanResult(found, problems, skipped, referenced);
     }
 
     private static Dictionary<(string, string), JsonObject> BuildRegistries(
         string root, Dictionary<string, string> repos,
-        Dictionary<(string, string), List<SectionItem>> found)
+        Dictionary<(string, string), List<SectionItem>> found,
+        HashSet<string>? referencedIds = null)
     {
         var regs = AllRegistries(root, repos);
-        var taken = TakenIds(regs);
         foreach (var ((repo, aud), items) in found)
         {
             var reg = regs[(repo, aud)];
@@ -308,18 +303,19 @@ public static partial class HashIdTool
                 if (section.ContainsKey(item.Id))
                 {
                     // ko/en pair shares the id; get returns the Korean side.
-                    var existing = reg["define"]!.AsObject()[
-                        section[item.Id]!["document"]!.GetValue<string>()]!
+                    var existing = section[item.Id]!["document"]!
                         .GetValue<string>();
                     if (!item.Document.Contains(".ko.") ||
                         existing.Contains(".ko.")) continue;
                 }
+                // Plain location cache: repository, document file path
+                // and section index, readable without any define lookup.
                 section[item.Id] = new JsonObject
                 {
-                    ["repository"] = EnsureDefine(reg, taken, item.Repository),
-                    ["document"] = EnsureDefine(reg, taken, item.Document),
-                    ["title"] = EnsureDefine(reg, taken, item.Title),
-                    ["line"] = item.Line,
+                    ["repository"] = item.Repository,
+                    ["document"] = item.Document,
+                    ["index"] = item.Index,
+                    ["title"] = item.Title,
                     ["lines"] = item.Lines,
                     ["characters"] = item.Characters,
                     ["format"] = item.Format,
@@ -327,6 +323,23 @@ public static partial class HashIdTool
                 if (!reg["order"]!.AsArray().Any(
                         n => n!.GetValue<string>() == item.Id))
                     reg["order"]!.AsArray().Add(item.Id);
+            }
+            // Drop auto-generated defines from the old format (repository
+            // names, document paths, section titles stored as define
+            // strings). Explicit substitution defines stay: they are
+            // referenced as [[h:id]] in a document, or their value is
+            // none of those location strings.
+            var locationStrings = items
+                .SelectMany(i => new[] { i.Repository, i.Document, i.Title })
+                .ToHashSet(StringComparer.Ordinal);
+            var define = reg["define"]!.AsObject();
+            foreach (var id in define.Select(kv => kv.Key).ToList())
+            {
+                var value = define[id]!.GetValue<string>();
+                if ((locationStrings.Contains(value) ||
+                     value.EndsWith(".hash.json", StringComparison.Ordinal)) &&
+                    referencedIds?.Contains(id) != true)
+                    define.Remove(id);
             }
         }
         return regs;
@@ -341,7 +354,7 @@ public static partial class HashIdTool
             foreach (var p in scan.Problems) Console.Error.WriteLine($"ERROR {p}");
             return 1;
         }
-        var regs = BuildRegistries(root, repos, scan.Found);
+        var regs = BuildRegistries(root, repos, scan.Found, scan.ReferencedIds);
         foreach (var ((repo, aud), reg) in regs)
             SaveRegistry(RegistryPath(root, repo, aud), reg);
         var total = regs.Values.Sum(r => r["section"]!.AsObject().Count);
@@ -389,7 +402,7 @@ public static partial class HashIdTool
                         problems.Add($"unknown reference [[h:{m.Groups[1].Value}]]: {repo}/{rel}");
             }
         }
-        var expected = BuildRegistries(root, repos, scan.Found);
+        var expected = BuildRegistries(root, repos, scan.Found, scan.ReferencedIds);
         foreach (var (key, reg) in regs)
         {
             var exp = expected[key];
@@ -411,10 +424,15 @@ public static partial class HashIdTool
             var define = reg["define"]!.AsObject();
             if (section.TryGetPropertyValue(id, out var secNode))
             {
-                var doc = define[secNode!["document"]!.GetValue<string>()]!.GetValue<string>();
+                // Cached location: document file path + section index.
+                var doc = secNode!["document"]!.GetValue<string>();
+                var index = secNode["index"]?.GetValue<int>() ?? -1;
                 var defines = DefineMap(root, repos);
                 var jsonDoc = LoadJsonDocument(Path.Combine(repos[repo], doc));
-                var sec = jsonDoc.Sections.FirstOrDefault(x => x.Id == id)
+                var sec = (index >= 0 && index < jsonDoc.Sections.Count &&
+                           jsonDoc.Sections[index].Id == id)
+                    ? jsonDoc.Sections[index]
+                    : jsonDoc.Sections.FirstOrDefault(x => x.Id == id)
                     ?? throw new HashIdException($"section [{id}] not in {repo}/{doc} (run update)");
                 var rendered = RenderSection(sec, defines);
                 Console.Out.Write(rendered.EndsWith('\n') ? rendered : rendered + "\n");
