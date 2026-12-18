@@ -47,6 +47,11 @@ flowchart LR
 
 ## Run
 
+The server, config GUI, and tests target `net10.0-windows`; the client and the HashId module target `net10.0`.
+Building needs a .NET SDK that can target `net10.0` (10 or newer).
+In the 2026-12-18 check, this PC's SDK was 11.0.101.
+The executables are framework-dependent, so running them needs the .NET 10 runtime, and the server also needs the ASP.NET Core and WindowsDesktop 10 runtimes.
+
 ```cmd
 dotnet build WindowsMcpCs.slnx -c Release
 src\WindowsMcpCs\bin\Release\net10.0-windows\windows-mcp-cs.exe serve

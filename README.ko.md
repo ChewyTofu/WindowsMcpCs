@@ -47,6 +47,11 @@ flowchart LR
 
 ## 실행
 
+서버와 config GUI, 테스트는 `net10.0-windows`를, 클라이언트와 HashId 모듈은 `net10.0`을 대상으로 합니다.
+빌드에는 `net10.0`을 대상으로 할 수 있는 .NET SDK(10 이상)가 필요합니다.
+2026-12-18 확인에서 이 PC의 SDK는 11.0.101이었습니다.
+실행 파일은 프레임워크 종속이라 실행에는 .NET 10 런타임이 필요하고, 서버는 ASP.NET Core와 WindowsDesktop 런타임 10도 함께 필요합니다.
+
 ```cmd
 dotnet build WindowsMcpCs.slnx -c Release
 src\WindowsMcpCs\bin\Release\net10.0-windows\windows-mcp-cs.exe serve
