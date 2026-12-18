@@ -88,8 +88,9 @@ extends = "Default"
 둘 다 끄려면 Server 탭 도구 체크박스로 `[tools] exclude`에 넣습니다.
 
 도구 표는 다음 그룹으로 나뉩니다.
-**GUI control — App**(`App.resize`, `App.switch`만), **GUI control**, **App launch**(`App.launch`, `App.launch_executable`), **Observation**, **Files**, **Binary files**, **Command execution**, **System — Terminal**, **System — Process**, **System — Registry**, **System — Clipboard**, **System — Other**입니다.
-명령 실행은 **Command execution** 그룹의 `PowerShell / Terminal.start/send` 한 행뿐이며, 별도 `Terminal.start`/`Terminal.send` 행은 없습니다.
+**GUI control — App**(`App.resize`, `App.switch`만), **GUI control**, **App launch**(`App.launch`, `App.launch_executable`), **Observation**, **Files**, **Binary files**, **Command execution**, **System — Terminal session**, **System — Process**, **System — Registry**, **System — Clipboard**, **System — Other**입니다.
+명령 실행은 **Command execution** 그룹의 `Terminal.open`, `Terminal.run`, `PowerShell` 명시 leaf 행입니다.
+서버에서는 명시 `Terminal.open`/`Terminal.run` 규칙이 우선하고, 없으면 `PowerShell` 규칙을 따릅니다.
 열은 Tool, Permission, Delay, Timeout, On timeout, Final, Rule source입니다.
 `extends`는 Modes 패널에서 편집합니다.
 Delay와 Timeout은 숫자와 소수점 하나만 입력할 수 있고 빈칸은 inherit입니다.
@@ -110,15 +111,16 @@ Delay와 Timeout은 숫자와 소수점 하나만 입력할 수 있고 빈칸은
 GUI 조작 도구는 `allow+control`이고, 앱 실행 모드(`App.launch`, `App.launch_executable`)는 화면 조작이 아니므로 **App launch** 그룹에 따로 있고 일반 `allow`입니다.
 `+control`을 붙일 수 없습니다.
 관찰, 읽기 전용 파일 작업, `Process.list`, `Clipboard.get`, `Notification`은 `allow`입니다.
-`Terminal.read`, `Terminal.status`, `Terminal.list`도 `allow`입니다.
-파일 변경과 `PowerShell`, `Process.kill`, `Clipboard.set`, `Terminal.close`는 `ask`입니다.
+`Terminal.result`, `Terminal.list`도 `allow`입니다.
+파일 변경과 `Terminal.open`, `Terminal.run`, `PowerShell`, `Process.kill`, `Clipboard.set`, `Terminal.close`는 `ask`입니다.
+Development 모드는 `Terminal.open`, `Terminal.run`, `PowerShell`을 명시적으로 `allow`합니다.
 `Registry`는 전부 `deny`입니다.
 
 최종값은 같은 leaf 규칙을 `extends` 체인에서 자식 모드부터 찾습니다.
 자식 모드에 규칙이 없으면 부모 모드의 같은 `Tool.mode`를 상속합니다.
 구형 상위 규칙(`FileSystem = "allow"` 등)은 로드할 때 leaf 규칙으로 변환되며 저장할 때는 leaf만 기록됩니다.
-구형 `Terminal.start`/`Terminal.send` 규칙은 `PowerShell` 규칙으로 합쳐집니다.
-`PowerShell` 규칙이 이미 있으면 구형 규칙은 제거되고, 없으면 옮겨집니다.
+구형 `Terminal.start`/`send`/`read`/`wait`/`status` 규칙은 각각 `Terminal.open`/`run`/`result`/`result`/`list`로 마이그레이션됩니다.
+명시적인 현재 규칙이 이미 있으면 그 규칙이 우선하고 구형 규칙은 제거됩니다.
 권한, 지연, 승인 시간, 시간 초과 처리는 각각 독립적으로 해석되며 기본값은 deny / 0 / 20 / deny입니다.
 
 `[authorization]` 섹션이 있으면 권한 검사가 켜집니다.
@@ -142,7 +144,7 @@ dotnet build -c Release
 
 샘플 config를 생성해 검사합니다.
 그룹 모델, 구형 설정 변환, 숫자 입력 제한, 필수 Default, 마지막 경로 기억을 검사합니다.
-Default 프리셋, 명령 실행 한 행과 구형 Terminal 규칙 합치기, 도구별 소수 타이밍, 상속, 규칙 없음=deny를 검사합니다.
+Default 프리셋, 명령 실행 명시 leaf 행과 구형 Terminal 규칙 마이그레이션, 도구별 소수 타이밍, 상속, 규칙 없음=deny를 검사합니다.
 서버 설정과 더미 auth key 왕복, `[terminal] default_shell` 왕복, 알 수 없는 키·섹션 보존을 검사합니다.
 원자적 저장과 TOML 왕복도 검사합니다.
 

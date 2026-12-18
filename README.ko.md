@@ -290,7 +290,9 @@ sha256 일치가 성공했습니다. 설정 파일 토큰과 환경 변수 토�
   서브에이전트가 병렬로 일할 때는 각 에이전트가 자기 클라이언트를 돌리고 세션을 에이전트별로 분리 배정합니다.
   같은 세션을 공유하면 명령 순서와 출력 귀속이 보장되지 않습니다.
   `timeout_seconds=0`을 명시하면 입력만 하고 즉시 돌아옵니다.
-  명령 실행은 하나의 권한이라 터미널 세션 `open`/`run`은 별도 규칙 없이 `PowerShell` 규칙을 따릅니다.
+  터미널 세션 `open`/`run`은 명시 leaf 규칙(`Terminal.open`/`Terminal.run`)이 우선하고, 없으면 `PowerShell` 규칙을 따릅니다.
+  Development 기본값은 `Terminal.open`/`Terminal.run`과 `PowerShell`을 모두 명시적으로 `allow`합니다.
+  구형 config의 `Terminal.start`/`send`/`read`/`wait`/`status` 규칙은 각각 `open`/`run`/`result`/`result`/`list`로 마이그레이션됩니다.
 - **일회성 `PowerShell` 도구**: 터미널 세션과 구분되는 예외 경로입니다.
   호출마다 PowerShell 프로세스를 띄워 명령 하나를 실행하고 종료하므로 세션 상태가 남지 않습니다.
   평소 명령 실행은 터미널 세션이 기본이고, 일회성 도구는 세션 문제 원인 확인처럼 상태가 필요 없는 경우에만 씁니다.

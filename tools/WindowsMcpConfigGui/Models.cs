@@ -123,9 +123,10 @@ internal sealed class AuthorizationConfig
     private static ModeConfig CreateDevelopmentMode()
     {
         // Development extends the safe Default preset and explicitly
-        // allows every FileSystem leaf rule plus command execution
-        // (terminal-session open/run and one-shot PowerShell, one
-        // permission), so command execution is allowed by default in Development.
+        // allows every FileSystem leaf rule plus command execution.
+        // Terminal.open/run are explicit leaf rules (shown as their
+        // own rows) so the allowed state is visible; one-shot
+        // PowerShell is allowed alongside them.
         var development = new ModeConfig
         {
             Name = DevelopmentModeName,
@@ -133,6 +134,8 @@ internal sealed class AuthorizationConfig
         };
         foreach (string entry in KnownEntries.LeafEntries("FileSystem"))
             development.Tools[entry] = new RuleConfig { Action = "allow" };
+        development.Tools["Terminal.open"] = new RuleConfig { Action = "allow" };
+        development.Tools["Terminal.run"] = new RuleConfig { Action = "allow" };
         development.Tools["PowerShell"] = new RuleConfig { Action = "allow" };
         return development;
     }
@@ -246,14 +249,14 @@ internal static class KnownEntries
         [
             "HashId write (update/define/substitute/assign/convert)",
         ]),
-        // Command execution is one permission shown as ONE row,
-        // labelled by the normal path first: terminal-session
-        // open/run is the default, one-shot PowerShell is the
-        // exception path. Both share the PowerShell rule key
-        // (no separate TOML key).
+        // Command execution rows are explicit leaf rules, normal
+        // path first: terminal-session open/run, then the one-shot
+        // PowerShell exception path. On the server an explicit
+        // Terminal.open/run rule wins; without one, open/run follow
+        // the PowerShell rule.
         new("Command execution",
         [
-            "Terminal session open/run / PowerShell (one-shot)",
+            "Terminal.open", "Terminal.run", "PowerShell",
         ]),
         new("System \u2014 Terminal session",
         [
@@ -285,12 +288,24 @@ internal static class KnownEntries
         "Files upload" => "FileSystem.write",
         "HashId write (update/define/substitute/assign/convert)" =>
             "FileSystem.write",
-        "Terminal session open/run / PowerShell (one-shot)" => "PowerShell",
         _ => entry,
     };
 
     public static bool IsAlias(string entry) =>
         !string.Equals(Canonical(entry), entry, StringComparison.Ordinal);
+
+    // Removed Terminal mode names in old configs, mapped to their
+    // current leaf rule. Loading migrates them; saving writes only
+    // the current keys. An explicit current rule wins.
+    public static readonly IReadOnlyDictionary<string, string> LegacyRuleKeys =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Terminal.start"] = "Terminal.open",
+            ["Terminal.send"] = "Terminal.run",
+            ["Terminal.read"] = "Terminal.result",
+            ["Terminal.wait"] = "Terminal.result",
+            ["Terminal.status"] = "Terminal.list",
+        };
 
     // Modal tools have leaf rules only (Tool.mode). A legacy parent
     // rule such as FileSystem = "allow" is expanded to these leaves
@@ -362,8 +377,8 @@ internal static class KnownEntries
 
     // A config rule key is known when a grid row edits it: either the
     // row entry itself or the canonical key behind a display alias
-    // (PowerShell behind the terminal-session command row). Without
-    // the canonical keys, such rules reappear as duplicate "Other" rows.
+    // (FileSystem.read behind "Files download"). Without the
+    // canonical keys, such rules reappear as duplicate "Other" rows.
     public static bool IsKnownEntry(string entry) =>
         Groups.SelectMany(g => g.Entries)
             .Any(e => string.Equals(e, entry, StringComparison.OrdinalIgnoreCase) ||
@@ -644,12 +659,13 @@ internal static class DefaultPreset
             "Snapshot", "Screenshot", "Scrape", "DisplayInventory", "Wait", "WaitFor",
             "FileSystem.read", "FileSystem.list", "FileSystem.search", "FileSystem.info",
             "Process.list", "Clipboard.get", "Notification",
-            "Terminal.result", "Terminal.list", "Terminal.list");
+            "Terminal.result", "Terminal.list");
         Set("allow+control",
             "App.resize", "App.switch",
             "Click", "Type", "Scroll", "Move", "Shortcut", "MultiSelect", "MultiEdit");
         Set("ask",
             "FileSystem.write", "FileSystem.copy", "FileSystem.move", "FileSystem.delete",
+            "Terminal.open", "Terminal.run",
             "PowerShell", "Process.kill", "Clipboard.set",
             "Terminal.close");
         Set("deny",

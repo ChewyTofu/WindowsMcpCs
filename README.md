@@ -301,7 +301,9 @@ So the following was changed:
   When subagents work in parallel, each agent runs its own client and sessions are assigned per agent.
   Sharing one session guarantees neither command order nor output attribution.
   An explicit `timeout_seconds=0` is input-only and returns immediately.
-  Command execution is one permission, so terminal-session `open`/`run` have no rule of their own and follow the `PowerShell` rule.
+  An explicit terminal-session leaf rule (`Terminal.open`/`Terminal.run`) wins; without one, `open`/`run` follow the `PowerShell` rule.
+  The Development preset explicitly allows `Terminal.open`, `Terminal.run`, and `PowerShell`.
+  Legacy config rules `Terminal.start`/`send`/`read`/`wait`/`status` migrate to `open`/`run`/`result`/`result`/`list`.
 - **One-shot `PowerShell` tool**: the exception path, distinct from a terminal session.
   Each call spawns a PowerShell process, runs one command, and exits, so no session state remains.
   Terminal sessions are the normal command path; the one-shot tool is only for cases that need no state, such as checking a session problem's cause.

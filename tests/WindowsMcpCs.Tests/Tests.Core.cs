@@ -324,13 +324,38 @@ public static class CoreTests
         Check("auth unknown tool denied with control",
             unknown.Action == "deny" && unknown.RequireDesktopControl);
 
-        // Legacy Terminal.open rule only when no PowerShell rule.
+        // Explicit Terminal.open leaf wins over the PowerShell rule.
         var legacy = AuthConfig(dir, "auth2.toml", """
             "Terminal.open" = "allow"
+            PowerShell = "deny"
             """);
-        Check("auth legacy Terminal.open honoured",
+        Check("auth explicit Terminal.open wins over PowerShell",
             AuthorizationModel.Resolve(legacy.Authorization!, "Terminal",
                 new JsonObject { ["mode"] = "open" }).Action == "allow");
+
+        // Removed Terminal mode names in an old config migrate to
+        // current leaves instead of failing validation; an explicit
+        // current rule wins over a migrated legacy rule.
+        var migrated = AuthConfig(dir, "auth-legacy.toml", """
+            "Terminal.start" = "allow"
+            "Terminal.send" = "deny"
+            "Terminal.read" = "allow"
+            "Terminal.wait" = "deny"
+            "Terminal.status" = "ask"
+            "Terminal.result" = "ask"
+            """);
+        Check("auth legacy Terminal.start migrates to open",
+            AuthorizationModel.Resolve(migrated.Authorization!, "Terminal",
+                new JsonObject { ["mode"] = "open" }).Action == "allow");
+        Check("auth legacy Terminal.send migrates to run",
+            AuthorizationModel.Resolve(migrated.Authorization!, "Terminal",
+                new JsonObject { ["mode"] = "run" }).Action == "deny");
+        Check("auth explicit result wins over legacy read/wait",
+            AuthorizationModel.Resolve(migrated.Authorization!, "Terminal",
+                new JsonObject { ["mode"] = "result" }).Action == "ask");
+        Check("auth legacy Terminal.status migrates to list",
+            AuthorizationModel.Resolve(migrated.Authorization!, "Terminal",
+                new JsonObject { ["mode"] = "list" }).Action == "ask");
 
         // Gate: structured denial, delay after allow, HashId reads.
         var gateConfig = AuthConfig(dir, "auth3.toml", """

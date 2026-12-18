@@ -135,11 +135,12 @@ public static partial class AuthorizationModel
     public static readonly HashSet<(string, string)> GuiToolModes =
         [("App", "resize"), ("App", "switch")];
 
-    /// <summary>Rule aliases: command execution is one permission
-    /// (Terminal.open/run follow PowerShell, see py), and HashId
-    /// write commands are file writes, so they follow the
-    /// FileSystem.write rule instead of a separate HashId.* leaf.
-    /// HashId read commands need no rule (gate exemption).</summary>
+    /// <summary>Rule aliases: an explicit Terminal.open/run leaf rule
+    /// wins; without one, command execution follows the PowerShell
+    /// rule (see py). HashId write commands are file writes, so they
+    /// follow the FileSystem.write rule instead of a separate
+    /// HashId.* leaf. HashId read commands need no rule (gate
+    /// exemption).</summary>
     public static readonly Dictionary<string, string> RuleAliases =
         new(StringComparer.Ordinal)
         {
@@ -150,6 +151,20 @@ public static partial class AuthorizationModel
             ["HashId.substitute"] = "FileSystem.write",
             ["HashId.assign"] = "FileSystem.write",
             ["HashId.convert"] = "FileSystem.write",
+        };
+
+    /// <summary>Removed Terminal mode names in old configs, mapped to
+    /// their current leaf rule. Parsing migrates them in memory so an
+    /// old config still starts; an explicit current rule wins over a
+    /// migrated legacy rule for the same leaf.</summary>
+    public static readonly Dictionary<string, string> LegacyRuleKeys =
+        new(StringComparer.Ordinal)
+        {
+            ["Terminal.start"] = "Terminal.open",
+            ["Terminal.send"] = "Terminal.run",
+            ["Terminal.read"] = "Terminal.result",
+            ["Terminal.wait"] = "Terminal.result",
+            ["Terminal.status"] = "Terminal.list",
         };
 
     public const string RequiredMode = "Default";
@@ -330,11 +345,18 @@ public static partial class AuthorizationModel
                 : new Dictionary<string, object?>();
             var parsed = new Dictionary<string, AuthorizationRule>(
                 StringComparer.Ordinal);
-            foreach (var (ruleKey, ruleRaw) in toolsRaw)
+            // Current rule keys first, then migrated legacy keys, so
+            // an explicit current rule wins over a legacy rule for
+            // the same leaf.
+            foreach (var (ruleKey, ruleRaw) in toolsRaw
+                         .OrderBy(e => LegacyRuleKeys.ContainsKey(e.Key)))
             {
-                ValidateRuleKey(ruleKey, where);
-                parsed[ruleKey] = ParseRule(ruleRaw,
-                    $"{where}.tools.{ruleKey}", ruleKey);
+                var mapped = LegacyRuleKeys.GetValueOrDefault(ruleKey)
+                    ?? ruleKey;
+                ValidateRuleKey(mapped, where);
+                if (!parsed.ContainsKey(mapped))
+                    parsed[mapped] = ParseRule(ruleRaw,
+                        $"{where}.tools.{ruleKey}", mapped);
             }
             // Legacy parent rule for a modal tool expands to leaf rules;
             // explicit leaves keep their action and inherit missing
@@ -440,10 +462,26 @@ public static partial class AuthorizationModel
         }
 
         var alias = RuleAliases.GetValueOrDefault(key);
-        var candidates = Collect(alias ?? key);
-        if (alias != null && candidates.Count == 0 &&
-            tool == "Terminal")
-            candidates = Collect(key); // legacy Terminal.open/run only
+        List<(string Key, AuthorizationMode Mode, AuthorizationRule Rule)>
+            candidates;
+        if (alias != null && tool == "Terminal")
+        {
+            // Explicit Terminal.open/run leaf wins within each mode,
+            // nearest mode first; the PowerShell rule is the
+            // fallback in the same mode before moving to its parent.
+            candidates = [];
+            for (var i = chain.Count - 1; i >= 0; i--)
+            {
+                if (chain[i].Tools.TryGetValue(key, out var leaf))
+                    candidates.Add((key, chain[i], leaf));
+                if (chain[i].Tools.TryGetValue(alias, out var shared))
+                    candidates.Add((alias, chain[i], shared));
+            }
+        }
+        else
+        {
+            candidates = Collect(alias ?? key);
+        }
 
         if (candidates.Count == 0)
             return Deny(

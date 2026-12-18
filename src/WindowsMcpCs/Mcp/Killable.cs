@@ -7,7 +7,7 @@ namespace WindowsMcpCs.Mcp;
 /// (py infrastructure/killable.py). Cancelling a task does not stop work
 /// that already left the async context, so while a Batch step runs, tools
 /// that start work which can be ended from outside register it here:
-/// the PowerShell command process and a Terminal.send session. Batch
+/// the PowerShell command process and a Terminal.run session. Batch
 /// opens a scope per step (AsyncLocal, so registrations from worker
 /// threads land in the same list). On timeout Batch kills everything
 /// registered for that step and confirms death before returning.

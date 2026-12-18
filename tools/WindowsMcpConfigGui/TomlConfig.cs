@@ -122,7 +122,7 @@ internal static class TomlConfig
         if (config.EnsureDevelopmentMode())
         {
             warnings.Add("Development mode was missing; it was added automatically " +
-                "(extends Default, every FileSystem.* leaf = \"allow\") and will be written on save. " +
+                "(extends Default, every FileSystem.* leaf, Terminal.open/run, and PowerShell = \"allow\") and will be written on save. " +
                 "The active mode was not changed.");
         }
         if (string.IsNullOrWhiteSpace(config.ActiveMode))
@@ -177,34 +177,34 @@ internal static class TomlConfig
 
 
     /// <summary>
-    /// Command execution is one permission: terminal-session open/run
-    /// shares the PowerShell rule. Legacy Terminal.start/send rules
-    /// (removed mode names) are folded
-    /// into PowerShell (only when the mode has no PowerShell rule) and
-    /// removed, so saved TOML has a single command-execution rule.
+    /// Removed Terminal mode names in old configs migrate to their
+    /// current leaf rule (start-&gt;open, send-&gt;run, read/wait-&gt;result,
+    /// status-&gt;list) on load, so saved TOML carries only current
+    /// keys. An explicit current rule wins over a migrated one.
     /// </summary>
     private static void MigrateCommandRules(
         AuthorizationConfig config, List<string>? warnings)
     {
         foreach (var mode in config.Modes)
         {
-            bool hasStart = mode.Tools.TryGetValue("Terminal.start", out var start);
-            bool hasSend = mode.Tools.TryGetValue("Terminal.send", out var send);
-            if (!hasStart && !hasSend) continue;
-            mode.Tools.Remove("Terminal.start");
-            mode.Tools.Remove("Terminal.send");
-            if (!mode.Tools.ContainsKey("PowerShell"))
+            foreach (var (legacy, current) in KnownEntries.LegacyRuleKeys)
             {
-                mode.Tools["PowerShell"] = CloneRule(hasStart ? start! : send!);
-                warnings?.Add(
-                    $"Mode '{mode.Name}': Terminal.start/send rule moved to " +
-                    "PowerShell; command execution is one permission.");
-            }
-            else
-            {
-                warnings?.Add(
-                    $"Mode '{mode.Name}': Terminal.start/send rules removed; " +
-                    "the PowerShell rule governs command execution.");
+                if (!mode.Tools.TryGetValue(legacy, out var rule))
+                    continue;
+                mode.Tools.Remove(legacy);
+                if (!mode.Tools.ContainsKey(current))
+                {
+                    mode.Tools[current] = CloneRule(rule);
+                    warnings?.Add(
+                        $"Mode '{mode.Name}': {legacy} rule moved to " +
+                        $"{current}; the old Terminal mode name was removed.");
+                }
+                else
+                {
+                    warnings?.Add(
+                        $"Mode '{mode.Name}': {legacy} rule removed; " +
+                        $"the explicit {current} rule governs.");
+                }
             }
         }
     }
@@ -874,22 +874,33 @@ internal static class SelfTest
             if (!presetMode.Tools.ContainsKey(leaf))
                 throw new InvalidOperationException(
                     $"Default preset {leaf} should be an explicit leaf rule.");
-        // Command execution is one permission shown as one row.
-        if (KnownEntries.Canonical("Terminal session open/run / PowerShell (one-shot)") != "PowerShell" ||
-            KnownEntries.Groups.Single(g => g.Name == "Command execution").Entries.Length != 1 ||
-            presetMode.Tools.ContainsKey("Terminal.start") ||
-            presetMode.Tools.ContainsKey("Terminal.send") ||
-            KnownEntries.All.Contains("Terminal.start") ||
-            KnownEntries.All.Contains("Terminal.send"))
+        // Command execution rows are explicit leaf rules: terminal
+        // session open/run first, then one-shot PowerShell. No grid
+        // row or preset rule may carry a removed Terminal mode name.
+        string[] commandRows = KnownEntries.Groups
+            .Single(g => g.Name == "Command execution").Entries;
+        if (!commandRows.SequenceEqual(
+                ["Terminal.open", "Terminal.run", "PowerShell"]) ||
+            KnownEntries.LegacyRuleKeys.Keys.Any(legacyKey =>
+                presetMode.Tools.ContainsKey(legacyKey) ||
+                KnownEntries.All.Contains(legacyKey)))
             throw new InvalidOperationException(
-                "Command execution must be one row sharing the PowerShell rule.");
-        // The canonical PowerShell key is known through its alias row, so
-        // a config PowerShell rule must not reappear as an "Other" row.
+                "Command execution must be explicit Terminal.open/run " +
+                "and PowerShell rows with no legacy Terminal modes.");
         if (!KnownEntries.IsKnownEntry("PowerShell") ||
             KnownEntries.GroupName("PowerShell") != "Command execution" ||
             KnownEntries.IsKnownEntry("NoSuchTool"))
             throw new InvalidOperationException(
-                "Canonical alias keys must be known entries in their group.");
+                "Known entries must resolve to their group.");
+        // Development shows terminal run as explicitly allowed.
+        var developmentMode = AuthorizationConfig.CreateNew()
+            .FindMode(AuthorizationConfig.DevelopmentModeName)!;
+        if (developmentMode.Tools.GetValueOrDefault("Terminal.open")?.Action != "allow" ||
+            developmentMode.Tools.GetValueOrDefault("Terminal.run")?.Action != "allow" ||
+            developmentMode.Tools.GetValueOrDefault("PowerShell")?.Action != "allow")
+            throw new InvalidOperationException(
+                "Development must explicitly allow Terminal.open/run " +
+                "and PowerShell.");
         string[] groupNames = KnownEntries.Groups.Select(g => g.Name).ToArray();
         foreach (string expected in new[]
                  {
@@ -902,15 +913,21 @@ internal static class SelfTest
         var legacy = TomlConfig.Parse(
             "[authorization]\nactive_mode = \"Default\"\n" +
             "[authorization.modes.Default.tools]\n" +
-            "\"Terminal.start\" = \"allow\"\n\"Terminal.send\" = \"deny\"\n",
+            "\"Terminal.start\" = \"allow\"\n\"Terminal.send\" = \"deny\"\n" +
+            "\"Terminal.read\" = \"allow\"\n\"Terminal.status\" = \"ask\"\n" +
+            "\"Terminal.wait\" = \"deny\"\n\"Terminal.result\" = \"ask\"\n",
             out var legacyWarnings);
         var legacyMode = legacy.FindMode(DefaultPreset.ModeName)!;
-        if (legacyMode.Tools.TryGetValue("PowerShell", out var migrated) != true ||
-            migrated.Action != "allow" ||
-            legacyMode.Tools.ContainsKey("Terminal.start") ||
-            !legacyWarnings.Any(w => w.Contains("command execution")))
+        if (legacyMode.Tools.GetValueOrDefault("Terminal.open")?.Action != "allow" ||
+            legacyMode.Tools.GetValueOrDefault("Terminal.run")?.Action != "deny" ||
+            legacyMode.Tools.GetValueOrDefault("Terminal.list")?.Action != "ask" ||
+            // Explicit Terminal.result wins over migrated read/wait.
+            legacyMode.Tools.GetValueOrDefault("Terminal.result")?.Action != "ask" ||
+            KnownEntries.LegacyRuleKeys.Keys.Any(
+                legacyKey => legacyMode.Tools.ContainsKey(legacyKey)) ||
+            !legacyWarnings.Any(w => w.Contains("Terminal.read")))
             throw new InvalidOperationException(
-                "Legacy Terminal.start/send must fold into PowerShell.");
+                "Legacy Terminal modes must migrate to current leaf rules.");
         var explicitRead = Policy.Resolve(
             presetConfig, DefaultPreset.ModeName, "FileSystem.read");
         if (explicitRead.Source != "Default: FileSystem.read")
@@ -928,7 +945,7 @@ internal static class SelfTest
             fresh.FindMode(DefaultPreset.ModeName) is null ||
             freshDevelopment is null ||
             freshDevelopment.Extends != DefaultPreset.ModeName ||
-            freshDevelopment.Tools.Count != 9 ||
+            freshDevelopment.Tools.Count != 11 ||
             freshDevelopment.Tools.ContainsKey("FileSystem") ||
             KnownEntries.LeafEntries("FileSystem").Any(entry =>
                 !freshDevelopment.Tools.TryGetValue(entry, out var rule) ||
@@ -971,7 +988,7 @@ internal static class SelfTest
         var loadedDevelopment = loadedNoAuth.FindMode(AuthorizationConfig.DevelopmentModeName);
         if (loadedDevelopment is null ||
             loadedDevelopment.Extends != DefaultPreset.ModeName ||
-            loadedDevelopment.Tools.Count != 9 ||
+            loadedDevelopment.Tools.Count != 11 ||
             loadedDevelopment.Tools.ContainsKey("FileSystem") ||
             KnownEntries.LeafEntries("FileSystem").Any(entry =>
                 !loadedDevelopment.Tools.TryGetValue(entry, out var rule) ||

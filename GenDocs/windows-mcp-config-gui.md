@@ -109,8 +109,8 @@ Disable either through the Server tab tool checkboxes, which write `[tools] excl
 
 The tool grid is grouped as follows.
 **GUI control — App** (`App.resize` and `App.switch` only), **GUI control**, **App launch** (`App.launch`, `App.launch_executable`), **Observation**, **Files**, **Binary files**, **Command execution**, **System — Terminal**, **System — Process**, **System — Registry**, **System — Clipboard**, and **System — Other**.
-Command execution is the single `PowerShell / Terminal.start/send` row in the **Command execution** group.
-There are no separate `Terminal.start`/`Terminal.send` rows.
+Command execution rows in the **Command execution** group are the explicit leaves `Terminal.open`, `Terminal.run`, and `PowerShell`.
+On the server an explicit `Terminal.open`/`Terminal.run` rule wins; without one, they follow the `PowerShell` rule.
 Its columns are Tool, Permission, Delay, Timeout, On timeout, Final, and Rule source.
 `extends` is edited in the Modes panel.
 Delay and Timeout accept only unsigned decimal input while editing.
@@ -140,16 +140,17 @@ It does not change the active mode; use **Set as active** to activate the select
 The preset allows GUI tools with `allow+control`.
 App launch modes (`App.launch`, `App.launch_executable`) are not desktop control, so they sit in their own **App launch** group with plain `allow` and cannot carry `+control`.
 It allows observation, read-only FileSystem modes, `Process.list`, `Clipboard.get`, and `Notification`.
-It also allows `Terminal.read`, `Terminal.status`, and `Terminal.list`.
-It asks for FileSystem write/copy/move/delete, `PowerShell`, `Process.kill`, `Clipboard.set`, and `Terminal.close`.
+It also allows `Terminal.result` and `Terminal.list`.
+It asks for FileSystem write/copy/move/delete, `Terminal.open`, `Terminal.run`, `PowerShell`, `Process.kill`, `Clipboard.set`, and `Terminal.close`.
+The Development mode explicitly allows `Terminal.open`, `Terminal.run`, and `PowerShell`.
 It denies every Registry leaf mode.
 
 Final resolution: the same leaf rule is looked up through the `extends` chain, child mode first.
 If the child mode has no rule for that `Tool.mode`, it inherits the parent mode's same leaf rule.
 Legacy parent rules such as `FileSystem = "allow"` are expanded to leaf rules on load.
 Saving writes leaf rules only.
-Legacy `Terminal.start`/`Terminal.send` rules are folded into the `PowerShell` rule.
-They are removed when a `PowerShell` rule already exists, and moved to it otherwise.
+Legacy `Terminal.start`/`send`/`read`/`wait`/`status` rules migrate to `Terminal.open`/`run`/`result`/`result`/`list`.
+An explicit current rule wins and the legacy rule is removed.
 Permission, delay, approval timeout, and on-timeout each resolve independently the same way.
 They fall back to deny / 0 / 20 / deny when nothing sets them.
 
